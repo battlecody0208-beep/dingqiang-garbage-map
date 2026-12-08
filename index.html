@@ -22,6 +22,9 @@
     .search button { height:var(--btn); border:0; border-radius:10px; font-size:16px; font-weight:700; padding:0 14px; background:#FDE68A; color:var(--green-d); min-width:64px; }
     .note { background:#FEF3C7; color:#7C4A03; padding:8px 14px; font-size:14px; flex-shrink:0; }
     .note:empty { display:none; }
+    .notebtn { margin-left:8px; border:0; border-radius:8px; padding:4px 10px; background:#FDE68A; color:#2F5E21; font-size:14px; font-weight:700; }
+    .greyperson { width:28px; height:40px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.3)); }
+    .greylabel { margin-top:1px; background:#6B7280; color:#fff; font-size:11px; line-height:16px; border-radius:4px; padding:0 5px; white-space:nowrap; }
     .radii { display:flex; gap:8px; padding:8px 12px; background:#fff; border-bottom:1px solid var(--line); flex-shrink:0; }
     .radii button { flex:1; height:var(--btn); border:0; border-radius:24px; font-size:16px; font-weight:700; background:#EEF2E6; color:var(--green-d); }
     .radii button.on { background:var(--green); color:#fff; }
@@ -108,7 +111,10 @@
   var keyword = '';
   var map, youMarker, circle, stopLayer, truckLayer, you = null;
   var accCircle = null, gpsFix = null, gpsLocated = false, pendingRecenter = false, watchId = null;
-  var locNote = '';
+  var locNote = '', locNoteBtn = false, otherNote = '';
+  var fallbackOn = false, fallbackMarker = null, fallbackTimer = null, jsTimeoutTimer = null;
+  var locating = false, coarsePending = false, highPending = false, denied = false, highTried = false;
+  var pageStartAt = Date.now(), hiddenAt = 0, returnTimer = null;
   var POOR_ACCURACY_M = 200;   // 誤差大於這個值，提示可能不準（電腦／Wi-Fi／IP 定位常見）
   var FAV_KEY = 'dq_garbage_favs';
 
@@ -167,21 +173,35 @@
     if (!you) return [];
     return withDist(all).filter(function(s){ return s.dist <= radius; });
   }
+  function escHtml_(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  // 提示列 = 資料提示 + 定位提示（含「重新定位」按鈕）+ 其他暫時提示。資料每 60 秒更新時不會清掉定位提示。
   function setNote(extra){
-    var el = document.getElementById('note');
-    var parts = [];
-    if (DATA.note) parts.push(DATA.note);
-    if (extra === undefined) extra = locNote;   // 定時更新資料時，保留定位提示
-    if (extra) parts.push(extra);
-    el.textContent = parts.join(' ');
+    if (extra !== undefined) otherNote = extra || '';
+    renderNote_();
   }
-  function setLocNote(msg){ locNote = msg || ''; setNote(); }
+  function renderNote_(){
+    var el = document.getElementById('note');
+    if (!el) return;
+    var parts = [];
+    if (DATA.note) parts.push(escHtml_(DATA.note));
+    if (locNote) parts.push(escHtml_(locNote) + (locNoteBtn ? ' <button type="button" class="notebtn" id="btnRelocate">重新定位</button>' : ''));
+    if (otherNote && otherNote !== locNote) parts.push(escHtml_(otherNote));
+    el.innerHTML = parts.join(' ');
+    var b = document.getElementById('btnRelocate');
+    if (b) b.addEventListener('click', function(ev){ ev.stopPropagation(); safeLocate_('note'); });
+  }
+  function setLocNote(msg, withBtn){ locNote = msg || ''; locNoteBtn = !!withBtn && !!msg; renderNote_(); }
 
   var PIN_SVG = '<svg class="mappin" viewBox="0 0 24 32" aria-hidden="true"><path d="M12 1C6.5 1 2 5.4 2 10.8 2 18 12 31 12 31s10-13 10-20.2C22 5.4 17.5 1 12 1z" fill="#1D4ED8"/><circle cx="12" cy="11" r="4.2" fill="#fff"/></svg>';
   var PERSON_SVG = '<svg class="person" viewBox="0 0 32 44" aria-hidden="true"><circle cx="16" cy="8" r="6" fill="#2563EB" stroke="#fff" stroke-width="2"/><path d="M8 42 V24 c0-5 4-8 8-8s8 3 8 8 v18" fill="none" stroke="#2563EB" stroke-width="5" stroke-linecap="round"/><circle cx="16" cy="22" r="3" fill="#fff"/></svg>';
   var TRUCK_SVG = '<svg class="truckic" viewBox="0 0 40 28" aria-hidden="true"><rect x="1" y="8" width="22" height="13" rx="2" fill="#EA580C"/><path d="M23 12 h8 l6 7 v2 H23Z" fill="#C2410C"/><circle cx="10" cy="22" r="4" fill="#1f2937" stroke="#fff" stroke-width="1.5"/><circle cx="30" cy="22" r="4" fill="#1f2937" stroke="#fff" stroke-width="1.5"/></svg>';
 
+  function clearFallback_(){
+    if (fallbackMarker) { map.removeLayer(fallbackMarker); fallbackMarker = null; }
+    fallbackOn = false;
+  }
   function setYou(lat, lng, fly){
+    clearFallback_();
     you = { lat: lat, lng: lng };
     if (youMarker) map.removeLayer(youMarker);
     youMarker = L.marker([lat, lng], {
@@ -301,74 +321,188 @@
   function accuracyText(acc){
     return '定位誤差約 ' + (acc >= 1000 ? (Math.round(acc/100)/10) + ' 公里' : Math.round(acc) + ' 公尺') + '，可能不準。請開啟手機 GPS，或改輸入地址。';
   }
-  function applyFix(pos, recenter){
-    var c = pos.coords || {};
-    var lat = Number(c.latitude), lng = Number(c.longitude), acc = Number(c.accuracy);
-    if (!isFinite(lat) || !isFinite(lng)) return;
-    gpsFix = { lat: lat, lng: lng, acc: acc, at: Date.now() };
-    setYou(lat, lng, !!recenter);
-    drawAccuracy(lat, lng, acc);
-    if (isFinite(acc) && acc > POOR_ACCURACY_M) setLocNote(accuracyText(acc));
-    else setLocNote('');
-  }
-  function locateError(err, silent){
+  function errText_(err){
     var code = err && err.code;
-    var msg;
-    if (code === 1) msg = '定位權限被拒絕，無法顯示您的位置。請允許 LINE 使用定位，或改輸入地址。';
-    else if (code === 3) msg = '定位逾時，無法顯示您的位置。請確認手機定位已開啟，或改輸入地址。';
-    else msg = '無法取得定位，無法顯示您的位置。請確認手機定位已開啟，或改輸入地址。';
-    if (gpsFix) msg = msg.replace('，無法顯示您的位置', '，地圖上的「您的位置」可能不是最新');
-    if (!silent || !gpsFix) setLocNote(msg);
+    var name = code === 1 ? '定位權限被拒絕' : code === 2 ? '無法取得位置' : code === 3 ? '定位逾時' : '定位失敗';
+    var detail = err && err.message ? String(err.message).slice(0, 60) : '';
+    return name + '（錯誤碼 ' + (code == null ? '無' : code) + (detail ? '：' + detail : '') + '）';
   }
-  function startWatch(){
-    if (!navigator.geolocation || watchId != null) return;
+  var GREY_PERSON_SVG = '<svg class="greyperson" viewBox="0 0 32 44" aria-hidden="true"><circle cx="16" cy="8" r="6" fill="#9CA3AF" stroke="#fff" stroke-width="2"/><path d="M8 42 V24 c0-5 4-8 8-8s8 3 8 8 v18" fill="none" stroke="#9CA3AF" stroke-width="5" stroke-linecap="round"/><circle cx="16" cy="22" r="3" fill="#fff"/></svg>';
+
+  // 沒有定位時：灰色人像在服務處，標示「未取得定位，先顯示服務處」，外圈 300 公尺
+  function showFallback_(reason){
+    if (gpsFix) return;
+    var office = (DATA && DATA.office) || { lat: 22.671556, lng: 120.326083 };
+    if (!fallbackOn) {
+      fallbackOn = true;
+      you = { lat: office.lat, lng: office.lng };
+      if (youMarker) { map.removeLayer(youMarker); youMarker = null; }
+      fallbackMarker = L.marker([office.lat, office.lng], {
+        icon: L.divIcon({ className:'', html:'<div class="pinwrap" style="width:150px;margin-left:-61px">'+GREY_PERSON_SVG+'<span class="greylabel">未取得定位，先顯示服務處</span></div>', iconSize:[28,40], iconAnchor:[14,38] }),
+        zIndexOffset: 1000
+      }).addTo(map).bindPopup('未取得定位，先顯示服務處');
+      if (circle) map.removeLayer(circle);
+      circle = L.circle([office.lat, office.lng], { radius: radius, color:'#6B7280', fillColor:'#6B7280', fillOpacity:0.06, weight:2, dashArray:'6 6' }).addTo(map);
+      map.fitBounds(circle.getBounds().pad(0.15));
+      renderStops();
+    }
+    setLocNote(reason, true);
+  }
+
+  // kind: 'coarse'（快速粗略）或 'high'（GPS 精確）。粗略定位不會蓋掉比較新、比較準的定位。
+  function acceptFix_(fix, kind){
+    if (!gpsFix) return true;
+    if (kind === 'coarse') {
+      if (gpsFix.kind === 'high') return false;
+      if (fix.ts < gpsFix.ts) return false;
+      if (isFinite(fix.acc) && isFinite(gpsFix.acc) && fix.acc > gpsFix.acc * 1.5 && Date.now() - gpsFix.at < 60000) return false;
+    }
+    if (kind === 'high' && gpsFix.kind === 'high' && fix.ts < gpsFix.ts && Date.now() - gpsFix.at < 30000) return false;
+    return true;
+  }
+  function applyFix_(pos, kind, recenter){
+    var c = pos.coords || {};
+    var fix = { lat: Number(c.latitude), lng: Number(c.longitude), acc: Number(c.accuracy), ts: Number(pos.timestamp) || Date.now(), at: Date.now(), kind: kind };
+    if (!isFinite(fix.lat) || !isFinite(fix.lng)) return false;
+    if (!acceptFix_(fix, kind)) return false;
+    var first = !gpsFix;
+    gpsFix = fix; gpsLocated = true; denied = false;
+    clearTimeout(fallbackTimer); fallbackTimer = null;
+    clearTimeout(jsTimeoutTimer); jsTimeoutTimer = null;
+    setYou(fix.lat, fix.lng, !!(recenter || first || pendingRecenter));
+    pendingRecenter = false;
+    drawAccuracy(fix.lat, fix.lng, fix.acc);
+    if (isFinite(fix.acc) && fix.acc > POOR_ACCURACY_M) setLocNote(accuracyText(fix.acc) + (kind === 'coarse' ? '（目前是粗略定位）' : ''), false);
+    else setLocNote('', false);
+    startWatchAfterFix_();
+    return true;
+  }
+
+  function armFallbackTimer_(ms){
+    clearTimeout(fallbackTimer);
+    fallbackTimer = setTimeout(function(){
+      fallbackTimer = null;
+      try {
+        if (gpsFix) return;
+        showFallback_('尚未取得定位（超過 ' + Math.round(ms/1000) + ' 秒沒有回應）。請確認手機定位已開啟、允許 LINE 使用定位，或改輸入地址。');
+      } catch (e) { /* ignore */ }
+    }, ms);
+  }
+
+  // 主要路徑：跟舊版一樣的 getCurrentPosition（快速粗略：不要求高精度、可用 2 分鐘內的快取）
+  function requestCoarse_(manual){
+    if (!navigator.geolocation) return;
+    if (coarsePending && !manual) return;
+    coarsePending = true;
+    var done = false;
+    var guard = setTimeout(function(){ if (!done) { done = true; coarsePending = false; onLocateFail_({ code: 3, message: 'JS 等待逾時' }); } }, 10000);
+    try {
+      navigator.geolocation.getCurrentPosition(function(pos){
+        if (done) { /* 已經逾時才回來：仍然採用 */ }
+        done = true; clearTimeout(guard); coarsePending = false;
+        try { applyFix_(pos, 'coarse', manual); } catch (e) { setLocNote('定位處理錯誤：' + (e && e.message || e), true); }
+      }, function(err){
+        if (done) return;
+        done = true; clearTimeout(guard); coarsePending = false;
+        onLocateFail_(err);
+      }, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
+    } catch (e) {
+      done = true; clearTimeout(guard); coarsePending = false;
+      onLocateFail_({ code: null, message: '呼叫定位失敗：' + (e && e.message || e) });
+    }
+  }
+  // 精確定位（舊版的設定：高精度、可用 30 秒內的快取）。只在粗略定位失敗、或按「重新定位」時另外要一次。
+  function requestHigh_(manual){
+    if (!navigator.geolocation || highPending) return;
+    highPending = true;
+    var done = false;
+    var guard = setTimeout(function(){ if (!done) { done = true; highPending = false; onLocateFail_({ code: 3, message: 'JS 等待逾時' }); } }, 16000);
+    try {
+      navigator.geolocation.getCurrentPosition(function(pos){
+        done = true; clearTimeout(guard); highPending = false;
+        try { applyFix_(pos, 'high', manual); } catch (e) { setLocNote('定位處理錯誤：' + (e && e.message || e), true); }
+      }, function(err){
+        if (done) return;
+        done = true; clearTimeout(guard); highPending = false;
+        onLocateFail_(err);
+      }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 15000 });
+    } catch (e) {
+      done = true; clearTimeout(guard); highPending = false;
+      onLocateFail_({ code: null, message: '呼叫定位失敗：' + (e && e.message || e) });
+    }
+  }
+  function onLocateFail_(err){
+    try {
+      var code = err && err.code;
+      if (code === 1) denied = true;
+      if (gpsFix) {
+        setLocNote(errText_(err) + '，地圖上的「您的位置」可能不是最新。', true);
+        return;
+      }
+      if (code === 1) {
+        showFallback_(errText_(err) + '。請到手機設定允許 LINE 使用定位，或改輸入地址。');
+        return;
+      }
+      // 粗略定位失敗：改試一次精確定位（舊版設定）
+      if (!highPending && !highTried) { highTried = true; requestHigh_(false); }
+      if (!gpsFix) setLocNote(errText_(err) + '，正在再試一次…', false);
+    } catch (e) { /* ignore */ }
+  }
+
+  // 位置追蹤：只在已經拿到第一次定位之後才開始，而且不重啟
+  function startWatchAfterFix_(){
+    if (!navigator.geolocation || watchId != null || !gpsFix) return;
     try {
       watchId = navigator.geolocation.watchPosition(function(pos){
-        var recenter = !gpsLocated || pendingRecenter;
-        gpsLocated = true; pendingRecenter = false;
-        applyFix(pos, recenter);
+        try { applyFix_(pos, 'high', false); } catch (e) { /* ignore */ }
       }, function(err){
-        locateError(err, true);
-      }, { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
+        if (err && err.code === 1) { denied = true; }
+        if (gpsFix) setLocNote(errText_(err) + '，地圖上的「您的位置」可能不是最新。', true);
+      }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
     } catch (e) { watchId = null; }
   }
-  function stopWatch(){
-    if (watchId != null && navigator.geolocation) {
-      try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
-    }
-    watchId = null;
+
+  // 使用者按「即時定位」或提示列的「重新定位」
+  function locateNow_(){
+    otherNote = '';
+    setLocNote('正在定位…', false);
+    if (!navigator.geolocation) { showFallback_('這個瀏覽器不支援定位，請改輸入地址。'); return; }
+    pendingRecenter = true;
+    highTried = false;
+    if (gpsFix) { setYou(gpsFix.lat, gpsFix.lng, true); pendingRecenter = false; }
+    requestCoarse_(true);
+    clearTimeout(jsTimeoutTimer);
+    jsTimeoutTimer = setTimeout(function(){
+      jsTimeoutTimer = null;
+      if (!gpsFix) showFallback_('定位沒有回應（超過 10 秒）。請確認手機定位已開啟、允許 LINE 使用定位，或改輸入地址。');
+    }, 10000);
   }
-  // 取得一次新的定位（不使用快取）。recenter=true 時把地圖移到您的位置。
-  function locate(opts){
-    var silent = !!(opts && opts.silent);
-    var recenter = !(opts && opts.recenter === false);
-    if (!navigator.geolocation) {
-      setLocNote('這個瀏覽器不支援定位，請改輸入地址。');
-      return;
-    }
-    if (!silent) setLocNote('正在取得您的位置…');
-    navigator.geolocation.getCurrentPosition(function(pos){
-      var first = !gpsLocated;
-      gpsLocated = true;
-      if (pendingRecenter) { recenter = true; pendingRecenter = false; }
-      applyFix(pos, recenter || first);
-    }, function(err){
-      locateError(err, silent);
-    }, { enableHighAccuracy:true, timeout:15000, maximumAge:0 });
-    startWatch();
+  function safeLocate_(from){
+    try { locateNow_(); }
+    catch (e) { try { setLocNote('定位按鈕發生錯誤：' + (e && e.message || e), true); } catch (e2) {} }
   }
-  // 重新打開頁面（LINE 可能保留舊的頁面）：重新要一次新定位並重新開始追蹤
-  function relocateOnReturn(){
-    stopWatch();
-    locate({ silent: true, recenter: true });
+
+  // 回到頁面：LINE 開啟 LIFF 時會亂發 visibilitychange/pageshow，所以前 5 秒忽略、之後合併（debounce），
+  // 而且不停止、不重啟追蹤，只在離開超過 30 秒才再要一次定位。
+  function onReturn_(){
+    if (Date.now() - pageStartAt < 5000) return;
+    clearTimeout(returnTimer);
+    returnTimer = setTimeout(function(){
+      returnTimer = null;
+      try {
+        var away = hiddenAt ? Date.now() - hiddenAt : 0;
+        hiddenAt = 0;
+        if (away < 30000 && gpsFix) return;
+        if (denied) return;
+        requestCoarse_(false);
+      } catch (e) { /* ignore */ }
+    }, 1500);
   }
   document.addEventListener('visibilitychange', function(){
-    if (document.visibilityState === 'hidden') { stopWatch(); return; }
-    relocateOnReturn();
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+    onReturn_();
   });
-  window.addEventListener('pageshow', function(ev){
-    if (ev.persisted) relocateOnReturn();
-  });
+  window.addEventListener('pageshow', function(ev){ if (ev.persisted) onReturn_(); });
 
   function doSearch(){
     var q = document.getElementById('q').value.trim();
@@ -421,7 +555,12 @@
       btn.addEventListener('click', function(){
         radius = parseInt(this.getAttribute('data-r'),10);
         document.querySelectorAll('.radii button').forEach(function(b){ b.classList.toggle('on', b===btn); });
-        if (you) setYou(you.lat, you.lng, true);
+        if (fallbackOn && you) {
+          if (circle) map.removeLayer(circle);
+          circle = L.circle([you.lat, you.lng], { radius: radius, color:'#6B7280', fillColor:'#6B7280', fillOpacity:0.06, weight:2, dashArray:'6 6' }).addTo(map);
+          map.fitBounds(circle.getBounds().pad(0.15));
+          renderStops();
+        } else if (you) setYou(you.lat, you.lng, true);
         else renderStops();
       });
     });
@@ -432,7 +571,8 @@
     document.getElementById('btnHelp').addEventListener('click', showHelp);
     document.getElementById('btnFav').addEventListener('click', showFavs);
     document.getElementById('btnList').addEventListener('click', showList);
-    document.getElementById('btnLoc').addEventListener('click', function(){ pendingRecenter = true; locate({ silent:false, recenter:true }); });
+    var btnLoc = document.getElementById('btnLoc');
+    if (btnLoc) btnLoc.addEventListener('click', function(){ safeLocate_('fab'); });
     document.getElementById('btnFold').addEventListener('click', function(){
       var fab = document.getElementById('fab');
       var on = fab.classList.toggle('collapsed');
@@ -459,8 +599,11 @@
     // 網址的 lat/lng 只決定一開始地圖看哪裡，不當成「您的位置」；服務處也不是您的位置
     var slat = parseFloat(initLat), slng = parseFloat(initLng);
     if (isFinite(slat) && isFinite(slng)) map.setView([slat, slng], 17);
-    setLocNote('正在取得您的位置…');
-    locate({ silent: true, recenter: true });
+    setLocNote('正在定位…');
+    try {
+      if (!navigator.geolocation) showFallback_('這個瀏覽器不支援定位，請改輸入地址。');
+      else { requestCoarse_(false); armFallbackTimer_(10000); }
+    } catch (e) { setLocNote('定位啟動錯誤：' + (e && e.message || e), true); }
     if (initTab === 'list') showList();
     setInterval(refreshLive, 60000);
   }
