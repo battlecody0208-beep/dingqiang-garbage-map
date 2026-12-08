@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>清運查詢</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    :root { --green:#3F7D2C; --green-d:#2F5E21; --ink:#1a1a1a; --muted:#5b5b5b; --line:#e5e7eb; --bg:#f4f5f3; --btn:48px; --fab:64px; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; }
+    .app { display:flex; flex-direction:column; height:100%; position:relative; }
+    header { background:var(--green); color:#fff; padding:8px 10px 0; flex-shrink:0; }
+    header h1 { margin:0 2px 6px; font-size:17px; font-weight:700; }
+    .modes { display:flex; gap:0; }
+    .modes button { flex:1; height:42px; border:0; background:transparent; color:rgba(255,255,255,.8); font-size:16px; font-weight:600; border-bottom:3px solid transparent; }
+    .modes button.on { color:#fff; border-bottom-color:#FDE68A; }
+    .search { display:flex; gap:8px; padding:8px 0 10px; }
+    .search input { flex:1; height:var(--btn); border:0; border-radius:10px; padding:0 12px; font-size:16px; }
+    .search button { height:var(--btn); border:0; border-radius:10px; font-size:16px; font-weight:700; padding:0 14px; background:#FDE68A; color:var(--green-d); min-width:64px; }
+    .note { background:#FEF3C7; color:#7C4A03; padding:8px 14px; font-size:14px; flex-shrink:0; }
+    .note:empty { display:none; }
+    .radii { display:flex; gap:8px; padding:8px 12px; background:#fff; border-bottom:1px solid var(--line); flex-shrink:0; }
+    .radii button { flex:1; height:var(--btn); border:0; border-radius:24px; font-size:16px; font-weight:700; background:#EEF2E6; color:var(--green-d); }
+    .radii button.on { background:var(--green); color:#fff; }
+    .stage { flex:1; min-height:0; position:relative; }
+    #map { height:100%; width:100%; background:#e8eee4; }
+    .sheet { display:none; position:absolute; inset:0; background:#fff; overflow:auto; -webkit-overflow-scrolling:touch; z-index:1200; padding:8px 12px 24px; }
+    .sheet.on { display:block; }
+    .sheet h2 { margin:8px 4px 10px; font-size:18px; }
+    .sheet .close { float:right; height:40px; padding:0 12px; border:0; border-radius:8px; background:#EEF2E6; color:var(--green-d); font-size:15px; font-weight:700; }
+    .item { border-bottom:1px solid var(--line); padding:12px 4px; }
+    .item .t { font-weight:700; font-size:16px; }
+    .item .m { color:var(--muted); font-size:14px; margin-top:4px; line-height:1.5; }
+    .item .star { float:right; border:0; background:transparent; font-size:22px; line-height:1; color:#D97706; padding:0 4px; }
+    .help p { font-size:15px; line-height:1.65; margin:0 4px 10px; }
+    .fab { position:absolute; right:8px; top:50%; transform:translateY(-50%); z-index:1100; display:flex; flex-direction:column; gap:8px; }
+    .fab button { width:var(--fab); min-height:var(--fab); border:0; border-radius:14px; background:#fff; color:var(--green-d); box-shadow:0 2px 8px rgba(0,0,0,.22); font-size:11px; font-weight:700; line-height:1.2; padding:6px 4px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+    .fab button .ic { font-size:20px; line-height:1; }
+    .fab.collapsed button.tool { display:none; }
+    .fab #btnFold { min-height:40px; width:40px; margin-left:auto; font-size:16px; }
+    footer { font-size:11px; color:#6b7280; padding:6px 12px 8px; background:#fff; text-align:center; line-height:1.4; flex-shrink:0; }
+    .pinwrap { display:flex; flex-direction:column; align-items:center; width:44px; }
+    .mappin { width:22px; height:30px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+    .timelabel { margin-top:1px; background:#1f2937; color:#fff; font-size:11px; line-height:16px; border-radius:4px; padding:0 5px; white-space:nowrap; box-shadow:0 1px 2px rgba(0,0,0,.3); }
+    .person { width:28px; height:40px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+    .truckwrap { display:flex; flex-direction:column; align-items:center; width:70px; }
+    .truckic { width:32px; height:26px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+    .trucklabel { margin-top:1px; background:#9A3412; color:#fff; font-size:10px; line-height:14px; border-radius:4px; padding:0 4px; white-space:nowrap; text-align:center; }
+    .leaflet-popup-content { font-size:15px; line-height:1.45; min-width:180px; }
+    .pop star, .favbtn { margin-top:8px; display:inline-block; border:0; border-radius:8px; padding:8px 10px; background:#FEF3C7; color:#92400E; font-size:14px; font-weight:700; }
+    .leaflet-control-zoom { margin-left:10px !important; margin-top:10px !important; }
+    .leaflet-control-attribution { font-size:9px; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>清運查詢</h1>
+    <div class="modes" role="tablist">
+      <button type="button" id="modeKw" class="on">依關鍵字</button>
+      <button type="button" id="modeAddr">依地址</button>
+    </div>
+    <div class="search">
+      <input id="q" type="search" enterkeyhint="search" placeholder="請輸入路名、里名或停靠點" autocomplete="off">
+      <button type="button" id="btnSearch">搜尋</button>
+    </div>
+  </header>
+  <div class="note" id="note"></div>
+  <div class="radii" role="group" aria-label="查詢範圍">
+    <button type="button" data-r="100">100 公尺</button>
+    <button type="button" data-r="300" class="on">300 公尺</button>
+    <button type="button" data-r="500">500 公尺</button>
+  </div>
+  <div class="stage">
+    <div id="map"></div>
+    <aside class="fab" id="fab">
+      <button type="button" class="tool" id="btnHelp"><span class="ic">💬</span>小幫手</button>
+      <button type="button" class="tool" id="btnFav"><span class="ic">⭐</span>我的最愛</button>
+      <button type="button" class="tool" id="btnList"><span class="ic">📋</span>清運列表</button>
+      <button type="button" class="tool" id="btnLoc"><span class="ic">📍</span>即時定位</button>
+      <button type="button" id="btnFold" title="收合選單">»</button>
+    </aside>
+    <section class="sheet" id="sheet" hidden>
+      <button type="button" class="close" id="btnCloseSheet">關閉</button>
+      <h2 id="sheetTitle"></h2>
+      <div id="sheetBody"></div>
+    </section>
+  </div>
+  <footer>資料來源：高雄市環保局開放資料（垃圾車到點時間預估、清潔車動態資訊）· 地圖 © OpenStreetMap 貢獻者</footer>
+</div>
+<script>
+  var LIFF_ID = '2013049588-C2SUZAuY';
+  var FEED_URL = 'https://script.google.com/macros/s/AKfycbxRpDbhaq3s6NNy5EhZTxTo6ce0VerMHTXIsUEHdIohkDCUl-83vf20WrF_VzFPTTKFfA/exec?page=garbage&fmt=json';
+  var DATA = { stops: [], trucks: [], note: '', office: { lat: 22.671556, lng: 120.326083 } };
+  var DATA_URL = FEED_URL;
+  var qp = new URLSearchParams(location.search);
+  var st = qp.get('liff.state') ? new URLSearchParams(String(qp.get('liff.state')).replace(/^\?/, '')) : null;
+  function param(k, d){ return qp.get(k) || (st && st.get(k)) || d; }
+  var initLat = param('lat', '22.671556');
+  var initLng = param('lng', '120.326083');
+  var initR = parseInt(param('r', '300'), 10) || 300;
+  var initTab = param('tab', 'map');
+  var radius = (initR === 100 || initR === 500) ? initR : 300;
+  var mode = 'kw';
+  var keyword = '';
+  var map, youMarker, circle, stopLayer, truckLayer, you = null;
+  var FAV_KEY = 'dq_garbage_favs';
+
+  function toRad(d){ return d * Math.PI / 180; }
+  function distM(a,b,c,d){
+    var R=6371000, dLat=toRad(c-a), dLng=toRad(d-b);
+    var x=Math.sin(dLat/2)**2 + Math.cos(toRad(a))*Math.cos(toRad(c))*Math.sin(dLng/2)**2;
+    return 2*R*Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
+  }
+  function distText(m){ return m < 1000 ? Math.max(10, Math.round(m/10)*10) + ' 公尺' : (Math.round(m/100)/10) + ' 公里'; }
+  function agoText(iso, fetchedAt){
+    var t = Date.parse(iso) || fetchedAt || 0;
+    var min = Math.max(0, Math.round((Date.now()-t)/60000));
+    if (min <= 0) return '剛剛';
+    if (min === 1) return '1 分鐘前';
+    return min + ' 分鐘前';
+  }
+  function tripsText(trips){
+    if (!trips || !trips.length) return '本日時刻未提供';
+    return trips.map(function(t){ return t.s + '–' + t.e; }).join('、');
+  }
+  function stopKey(s){ return s.key || (s.village + '|' + s.caption); }
+  function norm(s){ return String(s||'').toLowerCase().replace(/\s+/g,''); }
+  function loadFavs(){
+    try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch (e) { return []; }
+  }
+  function saveFavs(arr){ try { localStorage.setItem(FAV_KEY, JSON.stringify(arr)); } catch (e) {} }
+  function isFav(s){ return loadFavs().indexOf(stopKey(s)) >= 0; }
+  function toggleFav(s){
+    var k = stopKey(s), arr = loadFavs(), i = arr.indexOf(k);
+    if (i >= 0) arr.splice(i,1); else arr.push(k);
+    saveFavs(arr);
+    return arr.indexOf(k) >= 0;
+  }
+  function withDist(list){
+    return list.map(function(s){
+      var row = Object.assign({}, s);
+      row.dist = you ? distM(you.lat, you.lng, s.lat, s.lng) : null;
+      return row;
+    }).sort(function(a,b){
+      if (a.dist == null && b.dist == null) return 0;
+      if (a.dist == null) return 1;
+      if (b.dist == null) return -1;
+      return a.dist - b.dist;
+    });
+  }
+  function visibleStops(){
+    var all = DATA.stops || [];
+    if (mode === 'kw' && keyword) {
+      var q = norm(keyword);
+      return withDist(all.filter(function(s){
+        return norm(s.caption).indexOf(q) >= 0 || norm(s.village).indexOf(q) >= 0 ||
+          norm(s.village + s.caption).indexOf(q) >= 0;
+      }));
+    }
+    if (!you) return [];
+    return withDist(all).filter(function(s){ return s.dist <= radius; });
+  }
+  function setNote(extra){
+    var el = document.getElementById('note');
+    var parts = [];
+    if (DATA.note) parts.push(DATA.note);
+    if (extra) parts.push(extra);
+    el.textContent = parts.join(' ');
+  }
+
+  var PIN_SVG = '<svg class="mappin" viewBox="0 0 24 32" aria-hidden="true"><path d="M12 1C6.5 1 2 5.4 2 10.8 2 18 12 31 12 31s10-13 10-20.2C22 5.4 17.5 1 12 1z" fill="#1D4ED8"/><circle cx="12" cy="11" r="4.2" fill="#fff"/></svg>';
+  var PERSON_SVG = '<svg class="person" viewBox="0 0 32 44" aria-hidden="true"><circle cx="16" cy="8" r="6" fill="#2563EB" stroke="#fff" stroke-width="2"/><path d="M8 42 V24 c0-5 4-8 8-8s8 3 8 8 v18" fill="none" stroke="#2563EB" stroke-width="5" stroke-linecap="round"/><circle cx="16" cy="22" r="3" fill="#fff"/></svg>';
+  var TRUCK_SVG = '<svg class="truckic" viewBox="0 0 40 28" aria-hidden="true"><rect x="1" y="8" width="22" height="13" rx="2" fill="#EA580C"/><path d="M23 12 h8 l6 7 v2 H23Z" fill="#C2410C"/><circle cx="10" cy="22" r="4" fill="#1f2937" stroke="#fff" stroke-width="1.5"/><circle cx="30" cy="22" r="4" fill="#1f2937" stroke="#fff" stroke-width="1.5"/></svg>';
+
+  function setYou(lat, lng, fly){
+    you = { lat: lat, lng: lng };
+    if (youMarker) map.removeLayer(youMarker);
+    youMarker = L.marker([lat, lng], {
+      icon: L.divIcon({ className:'', html:PERSON_SVG, iconSize:[28,40], iconAnchor:[14,38] }),
+      zIndexOffset: 1000
+    }).addTo(map).bindPopup('您的位置');
+    if (circle) map.removeLayer(circle);
+    circle = L.circle([lat, lng], { radius: radius, color:'#3F7D2C', fillColor:'#3F7D2C', fillOpacity:0.08, weight:2 }).addTo(map);
+    if (fly !== false) map.fitBounds(circle.getBounds().pad(0.15));
+    renderStops();
+  }
+  function popupHtml(s){
+    var fav = isFav(s);
+    return '<b>'+s.caption+'</b>（'+s.village+'）<br>' +
+      (s.dist != null ? '距離約 '+distText(s.dist)+'<br>' : '') +
+      '今天時刻：'+tripsText(s.trips) +
+      '<br><button type="button" class="favbtn" data-key="'+stopKey(s)+'">'+(fav?'★ 已在我的最愛':'☆ 加入我的最愛')+'</button>';
+  }
+  function renderStops(){
+    if (stopLayer) stopLayer.clearLayers();
+    else stopLayer = L.layerGroup().addTo(map);
+    var rows = visibleStops();
+    if (mode === 'kw' && keyword && rows.length) {
+      var b = L.latLngBounds(rows.map(function(s){ return [s.lat, s.lng]; }));
+      if (you) b.extend([you.lat, you.lng]);
+      if (b.isValid()) map.fitBounds(b.pad(0.2));
+    }
+    rows.forEach(function(s){
+      var label = s.next || '';
+      var ic = L.divIcon({
+        className:'',
+        html:'<div class="pinwrap">'+PIN_SVG+'<span class="timelabel">'+(label||'—')+'</span></div>',
+        iconSize:[44,50],
+        iconAnchor:[22,30]
+      });
+      L.marker([s.lat, s.lng], { icon: ic }).addTo(stopLayer).bindPopup(function(){ return popupHtml(s); });
+    });
+  }
+  function renderTrucks(){
+    if (truckLayer) truckLayer.clearLayers();
+    else truckLayer = L.layerGroup().addTo(map);
+    (DATA.trucks || []).forEach(function(t){
+      if (!isFinite(t.lat) || !isFinite(t.lng)) return;
+      var d = you ? distM(you.lat, you.lng, t.lat, t.lng) : null;
+      var loc = String(t.location||'').replace(/^高雄市/, '');
+      var ago = agoText(t.time, DATA.liveFetchedAt);
+      var plate = t.car || '';
+      var html = '<div class="truckwrap">'+TRUCK_SVG+'<span class="trucklabel">'+(plate?plate+' · ':'')+ago+'</span></div>';
+      L.marker([t.lat, t.lng], {
+        icon: L.divIcon({ className:'', html:html, iconSize:[70,44], iconAnchor:[35,26] }),
+        zIndexOffset: 800
+      }).addTo(truckLayer)
+        .bindPopup('<b>'+ (t.task==='垃圾'?'垃圾車':'清潔車') +'</b>'+(plate?' '+plate:'')+'<br>'+loc+(d!=null?'<br>距離約 '+distText(d):'')+'<br>回報於 '+ago);
+    });
+  }
+  function listHtml(rows, emptyText){
+    if (!rows.length) return '<div class="item">'+(emptyText||'沒有符合的清運點。')+'</div>';
+    return rows.map(function(s,i){
+      return '<div class="item"><button type="button" class="star" data-key="'+stopKey(s)+'">'+(isFav(s)?'★':'☆')+'</button>'+
+        '<div class="t">'+(i+1)+'. '+s.caption+'（'+s.village+'）</div>'+
+        '<div class="m">'+(s.dist!=null?('距離約 '+distText(s.dist)+'<br>'):'')+'今天時刻：'+tripsText(s.trips)+'</div></div>';
+    }).join('');
+  }
+  function openSheet(title, html){
+    document.getElementById('sheetTitle').textContent = title;
+    document.getElementById('sheetBody').innerHTML = html;
+    var sh = document.getElementById('sheet');
+    sh.hidden = false;
+    sh.classList.add('on');
+  }
+  function closeSheet(){
+    var sh = document.getElementById('sheet');
+    sh.classList.remove('on');
+    sh.hidden = true;
+    setTimeout(function(){ if (map) map.invalidateSize(); }, 80);
+  }
+  function showList(){
+    var rows = visibleStops();
+    var empty = (mode==='kw' && keyword) ? '沒有符合這個關鍵字的清運點。' :
+      (you ? '這個範圍內沒有清運點，請改試更大範圍。' : '請先定位、搜尋地址，或輸入關鍵字。');
+    openSheet('清運列表', listHtml(rows, empty));
+  }
+  function showFavs(){
+    var keys = loadFavs();
+    var all = DATA.stops || [];
+    var rows = withDist(all.filter(function(s){ return keys.indexOf(stopKey(s)) >= 0; }));
+    openSheet('我的最愛', listHtml(rows, '還沒有收藏的清運點。請在地圖上點停靠點，再按「加入我的最愛」。'));
+  }
+  function showHelp(){
+    openSheet('小幫手',
+      '<div class="help">'+
+      '<p>這是鼎強里的垃圾車清運查詢，用法接近市面上的「清運查詢」。</p>'+
+      '<p>•「依地址」可輸入門牌搜尋，或按右側「即時定位」用目前位置。綠色圓圈是 100／300／500 公尺範圍。</p>'+
+      '<p>•「依關鍵字」可輸入路名、里名或停靠點文字，地圖和列表會顯示符合的點。</p>'+
+      '<p>• 點藍色圖釘可看今天所有班次，並加入「我的最愛」（存在這支手機）。</p>'+
+      '<p>• 橘色車子是即時清潔車位置與車牌，約每 60 秒更新；非清運時段（約 15:00–23:00）可能沒有車輛。</p>'+
+      '<p>時間是環保局公布的預估到點時間，請提早 5 分鐘到點。資料來源：高雄市環保局開放資料。</p>'+
+      '</div>');
+  }
+  function setMode(next){
+    mode = next === 'addr' ? 'addr' : 'kw';
+    document.getElementById('modeKw').classList.toggle('on', mode==='kw');
+    document.getElementById('modeAddr').classList.toggle('on', mode==='addr');
+    var input = document.getElementById('q');
+    input.placeholder = mode==='kw' ? '請輸入路名、里名或停靠點' : '請輸入地址，例如鼎強街461巷12弄15號';
+    if (mode==='addr') keyword = '';
+    renderStops();
+  }
+  function locate(opts){
+    var silent = !!(opts && opts.silent);
+    if (!navigator.geolocation) {
+      if (!silent) setNote('這個瀏覽器不支援定位，請改輸入地址。');
+      return;
+    }
+    if (!silent) setNote('正在取得您的位置…');
+    navigator.geolocation.getCurrentPosition(function(pos){
+      setNote('');
+      setYou(pos.coords.latitude, pos.coords.longitude, true);
+    }, function(){
+      if (!silent) setNote('無法取得定位（在 LINE 裡有時會被擋）。請輸入地址，或使用預設的服務處位置。');
+    }, { enableHighAccuracy:true, timeout:8000, maximumAge:30000 });
+  }
+  function doSearch(){
+    var q = document.getElementById('q').value.trim();
+    if (!q) return;
+    if (mode === 'kw') {
+      keyword = q;
+      var rows = visibleStops();
+      setNote(rows.length ? ('找到 '+rows.length+' 個符合「'+q+'」的清運點。') : '沒有符合「'+q+'」的清運點。');
+      renderStops();
+      if (document.getElementById('sheet').classList.contains('on') && document.getElementById('sheetTitle').textContent==='清運列表') showList();
+      return;
+    }
+    if (!DATA_URL) { setNote('地址查詢目前無法使用，請改用關鍵字或定位。'); return; }
+    setNote('正在搜尋地址…');
+    var url = DATA_URL.replace('fmt=json', 'api=geocode') + '&q=' + encodeURIComponent(q);
+    fetch(url).then(function(r){ return r.json(); }).then(function(g){
+      if (g && g.lat) { setNote(''); setYou(g.lat, g.lng, true); }
+      else setNote('找不到這個地址（只查高雄市）。請再輸入路名和門牌。');
+    }).catch(function(){ setNote('地址查詢暫時失敗，請稍後再試。'); });
+  }
+  function refreshLive(){
+    if (!DATA_URL) return;
+    fetch(DATA_URL).then(function(r){ return r.json(); }).then(function(d){
+      if (!d) return;
+      DATA.trucks = d.trucks || [];
+      DATA.note = d.note || '';
+      DATA.liveFetchedAt = d.liveFetchedAt;
+      DATA.inHours = d.inHours;
+      DATA.nowHM = d.nowHM;
+      if (d.stops && d.stops.length) DATA.stops = d.stops;
+      setNote('');
+      renderTrucks();
+      renderStops();
+    }).catch(function(){});
+  }
+
+  function startApp(){
+    map = L.map('map', { zoomControl:true, attributionControl:true });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+    var office = DATA.office || { lat:22.671556, lng:120.326083 };
+    map.setView([office.lat, office.lng], 17);
+    renderTrucks();
+    setNote('');
+
+    document.querySelectorAll('.radii button').forEach(function(btn){
+      btn.classList.toggle('on', parseInt(btn.getAttribute('data-r'),10) === radius);
+      btn.addEventListener('click', function(){
+        radius = parseInt(this.getAttribute('data-r'),10);
+        document.querySelectorAll('.radii button').forEach(function(b){ b.classList.toggle('on', b===btn); });
+        if (you) setYou(you.lat, you.lng, true);
+        else renderStops();
+      });
+    });
+    document.getElementById('modeKw').addEventListener('click', function(){ setMode('kw'); });
+    document.getElementById('modeAddr').addEventListener('click', function(){ setMode('addr'); });
+    document.getElementById('btnSearch').addEventListener('click', doSearch);
+    document.getElementById('q').addEventListener('keydown', function(ev){ if (ev.key==='Enter') doSearch(); });
+    document.getElementById('btnHelp').addEventListener('click', showHelp);
+    document.getElementById('btnFav').addEventListener('click', showFavs);
+    document.getElementById('btnList').addEventListener('click', showList);
+    document.getElementById('btnLoc').addEventListener('click', function(){ locate({ silent:false }); });
+    document.getElementById('btnFold').addEventListener('click', function(){
+      var fab = document.getElementById('fab');
+      var on = fab.classList.toggle('collapsed');
+      this.textContent = on ? '«' : '»';
+      this.title = on ? '展開選單' : '收合選單';
+    });
+    document.getElementById('btnCloseSheet').addEventListener('click', closeSheet);
+    document.addEventListener('click', function(ev){
+      var btn = ev.target.closest && ev.target.closest('.favbtn, .star');
+      if (!btn) return;
+      var key = btn.getAttribute('data-key');
+      var s = (DATA.stops || []).filter(function(x){ return stopKey(x)===key; })[0];
+      if (!s) return;
+      if (you) s = Object.assign({}, s, { dist: distM(you.lat, you.lng, s.lat, s.lng) });
+      var on = toggleFav(s);
+      if (btn.classList.contains('favbtn')) btn.textContent = on ? '★ 已在我的最愛' : '☆ 加入我的最愛';
+      var title = document.getElementById('sheetTitle').textContent;
+      if (document.getElementById('sheet').classList.contains('on')) {
+        if (title === '我的最愛') showFavs();
+        else if (title === '清運列表') showList();
+      }
+    });
+
+    var slat = parseFloat(initLat), slng = parseFloat(initLng);
+    if (isFinite(slat) && isFinite(slng)) setYou(slat, slng, true);
+    else setYou(office.lat, office.lng, true);
+    locate({ silent: true });
+    if (initTab === 'list') showList();
+    setInterval(refreshLive, 60000);
+  }
+  function loadFeed(){
+    return fetch(FEED_URL).then(function(r){ return r.json(); }).then(function(d){ if (d && d.stops) DATA = d; }).catch(function(){
+      DATA.note = '資料暫時載入失敗，請稍後再開一次。';
+    });
+  }
+  var liffReady = (window.liff && LIFF_ID && LIFF_ID.indexOf('__') !== 0)
+    ? liff.init({ liffId: LIFF_ID }).catch(function(){})
+    : Promise.resolve();
+  Promise.all([loadFeed(), liffReady]).then(startApp);
+</script>
+</body>
+</html>
