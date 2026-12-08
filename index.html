@@ -107,6 +107,9 @@
   var mode = 'kw';
   var keyword = '';
   var map, youMarker, circle, stopLayer, truckLayer, you = null;
+  var accCircle = null, gpsFix = null, gpsLocated = false, pendingRecenter = false, watchId = null;
+  var locNote = '';
+  var POOR_ACCURACY_M = 200;   // 誤差大於這個值，提示可能不準（電腦／Wi-Fi／IP 定位常見）
   var FAV_KEY = 'dq_garbage_favs';
 
   function toRad(d){ return d * Math.PI / 180; }
@@ -168,9 +171,11 @@
     var el = document.getElementById('note');
     var parts = [];
     if (DATA.note) parts.push(DATA.note);
+    if (extra === undefined) extra = locNote;   // 定時更新資料時，保留定位提示
     if (extra) parts.push(extra);
     el.textContent = parts.join(' ');
   }
+  function setLocNote(msg){ locNote = msg || ''; setNote(); }
 
   var PIN_SVG = '<svg class="mappin" viewBox="0 0 24 32" aria-hidden="true"><path d="M12 1C6.5 1 2 5.4 2 10.8 2 18 12 31 12 31s10-13 10-20.2C22 5.4 17.5 1 12 1z" fill="#1D4ED8"/><circle cx="12" cy="11" r="4.2" fill="#fff"/></svg>';
   var PERSON_SVG = '<svg class="person" viewBox="0 0 32 44" aria-hidden="true"><circle cx="16" cy="8" r="6" fill="#2563EB" stroke="#fff" stroke-width="2"/><path d="M8 42 V24 c0-5 4-8 8-8s8 3 8 8 v18" fill="none" stroke="#2563EB" stroke-width="5" stroke-linecap="round"/><circle cx="16" cy="22" r="3" fill="#fff"/></svg>';
@@ -187,6 +192,14 @@
     circle = L.circle([lat, lng], { radius: radius, color:'#3F7D2C', fillColor:'#3F7D2C', fillOpacity:0.08, weight:2 }).addTo(map);
     if (fly !== false) map.fitBounds(circle.getBounds().pad(0.15));
     renderStops();
+  }
+  // 藍色小圓：GPS 誤差範圍（公尺）
+  function drawAccuracy(lat, lng, acc){
+    if (accCircle) { map.removeLayer(accCircle); accCircle = null; }
+    if (!isFinite(acc) || acc <= 0) return;
+    accCircle = L.circle([lat, lng], {
+      radius: acc, color:'#2563EB', weight:1, opacity:0.6, fillColor:'#3B82F6', fillOpacity:0.12, interactive:false
+    }).addTo(map);
   }
   function popupHtml(s){
     var fav = isFav(s);
@@ -285,20 +298,78 @@
     if (mode==='addr') keyword = '';
     renderStops();
   }
+  function accuracyText(acc){
+    return '定位誤差約 ' + (acc >= 1000 ? (Math.round(acc/100)/10) + ' 公里' : Math.round(acc) + ' 公尺') + '，可能不準。請開啟手機 GPS，或改輸入地址。';
+  }
+  function applyFix(pos, recenter){
+    var c = pos.coords || {};
+    var lat = Number(c.latitude), lng = Number(c.longitude), acc = Number(c.accuracy);
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    gpsFix = { lat: lat, lng: lng, acc: acc, at: Date.now() };
+    setYou(lat, lng, !!recenter);
+    drawAccuracy(lat, lng, acc);
+    if (isFinite(acc) && acc > POOR_ACCURACY_M) setLocNote(accuracyText(acc));
+    else setLocNote('');
+  }
+  function locateError(err, silent){
+    var code = err && err.code;
+    var msg;
+    if (code === 1) msg = '定位權限被拒絕，無法顯示您的位置。請允許 LINE 使用定位，或改輸入地址。';
+    else if (code === 3) msg = '定位逾時，無法顯示您的位置。請確認手機定位已開啟，或改輸入地址。';
+    else msg = '無法取得定位，無法顯示您的位置。請確認手機定位已開啟，或改輸入地址。';
+    if (gpsFix) msg = msg.replace('，無法顯示您的位置', '，地圖上的「您的位置」可能不是最新');
+    if (!silent || !gpsFix) setLocNote(msg);
+  }
+  function startWatch(){
+    if (!navigator.geolocation || watchId != null) return;
+    try {
+      watchId = navigator.geolocation.watchPosition(function(pos){
+        var recenter = !gpsLocated || pendingRecenter;
+        gpsLocated = true; pendingRecenter = false;
+        applyFix(pos, recenter);
+      }, function(err){
+        locateError(err, true);
+      }, { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
+    } catch (e) { watchId = null; }
+  }
+  function stopWatch(){
+    if (watchId != null && navigator.geolocation) {
+      try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
+    }
+    watchId = null;
+  }
+  // 取得一次新的定位（不使用快取）。recenter=true 時把地圖移到您的位置。
   function locate(opts){
     var silent = !!(opts && opts.silent);
+    var recenter = !(opts && opts.recenter === false);
     if (!navigator.geolocation) {
-      if (!silent) setNote('這個瀏覽器不支援定位，請改輸入地址。');
+      setLocNote('這個瀏覽器不支援定位，請改輸入地址。');
       return;
     }
-    if (!silent) setNote('正在取得您的位置…');
+    if (!silent) setLocNote('正在取得您的位置…');
     navigator.geolocation.getCurrentPosition(function(pos){
-      setNote('');
-      setYou(pos.coords.latitude, pos.coords.longitude, true);
-    }, function(){
-      if (!silent) setNote('無法取得定位（在 LINE 裡有時會被擋）。請輸入地址，或使用預設的服務處位置。');
-    }, { enableHighAccuracy:true, timeout:8000, maximumAge:30000 });
+      var first = !gpsLocated;
+      gpsLocated = true;
+      if (pendingRecenter) { recenter = true; pendingRecenter = false; }
+      applyFix(pos, recenter || first);
+    }, function(err){
+      locateError(err, silent);
+    }, { enableHighAccuracy:true, timeout:15000, maximumAge:0 });
+    startWatch();
   }
+  // 重新打開頁面（LINE 可能保留舊的頁面）：重新要一次新定位並重新開始追蹤
+  function relocateOnReturn(){
+    stopWatch();
+    locate({ silent: true, recenter: true });
+  }
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState === 'hidden') { stopWatch(); return; }
+    relocateOnReturn();
+  });
+  window.addEventListener('pageshow', function(ev){
+    if (ev.persisted) relocateOnReturn();
+  });
+
   function doSearch(){
     var q = document.getElementById('q').value.trim();
     if (!q) return;
@@ -314,7 +385,7 @@
     setNote('正在搜尋地址…');
     var url = DATA_URL.replace('fmt=json', 'api=geocode') + '&q=' + encodeURIComponent(q);
     fetch(url).then(function(r){ return r.json(); }).then(function(g){
-      if (g && g.lat) { setNote(''); setYou(g.lat, g.lng, true); }
+      if (g && g.lat) { setLocNote(''); setYou(g.lat, g.lng, true); if (accCircle) { map.removeLayer(accCircle); accCircle = null; } }
       else setNote('找不到這個地址（只查高雄市）。請再輸入路名和門牌。');
     }).catch(function(){ setNote('地址查詢暫時失敗，請稍後再試。'); });
   }
@@ -328,7 +399,7 @@
       DATA.inHours = d.inHours;
       DATA.nowHM = d.nowHM;
       if (d.stops && d.stops.length) DATA.stops = d.stops;
-      setNote('');
+      setNote();   // 保留定位提示
       renderTrucks();
       renderStops();
     }).catch(function(){});
@@ -361,7 +432,7 @@
     document.getElementById('btnHelp').addEventListener('click', showHelp);
     document.getElementById('btnFav').addEventListener('click', showFavs);
     document.getElementById('btnList').addEventListener('click', showList);
-    document.getElementById('btnLoc').addEventListener('click', function(){ locate({ silent:false }); });
+    document.getElementById('btnLoc').addEventListener('click', function(){ pendingRecenter = true; locate({ silent:false, recenter:true }); });
     document.getElementById('btnFold').addEventListener('click', function(){
       var fab = document.getElementById('fab');
       var on = fab.classList.toggle('collapsed');
@@ -385,10 +456,11 @@
       }
     });
 
+    // 網址的 lat/lng 只決定一開始地圖看哪裡，不當成「您的位置」；服務處也不是您的位置
     var slat = parseFloat(initLat), slng = parseFloat(initLng);
-    if (isFinite(slat) && isFinite(slng)) setYou(slat, slng, true);
-    else setYou(office.lat, office.lng, true);
-    locate({ silent: true });
+    if (isFinite(slat) && isFinite(slng)) map.setView([slat, slng], 17);
+    setLocNote('正在取得您的位置…');
+    locate({ silent: true, recenter: true });
     if (initTab === 'list') showList();
     setInterval(refreshLive, 60000);
   }
