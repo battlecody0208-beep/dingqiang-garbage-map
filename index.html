@@ -615,6 +615,21 @@
   var liffReady = (window.liff && LIFF_ID && LIFF_ID.indexOf('__') !== 0)
     ? liff.init({ liffId: LIFF_ID }).catch(function(){})
     : Promise.resolve();
+
+  // 地圖按鈕紀錄（2026-12-15）：在 LINE 一對一聊天中開啟時，送出「查附近垃圾點」讓里長知道誰點了按鈕。
+  // 每次開啟只送一次；任何失敗都不影響地圖。
+  var tapLogSent_ = false;
+  function sendTapLog_() {
+    if (tapLogSent_) return;
+    try {
+      if (!window.liff || !liff.isInClient || !liff.isInClient()) return;
+      var c = liff.getContext ? liff.getContext() : null;
+      if (!c || c.type !== 'utou') return;
+      tapLogSent_ = true;
+      Promise.resolve(liff.sendMessages([{ type: 'text', text: '查附近垃圾點' }])).catch(function(){});
+    } catch (e) { /* 忽略 */ }
+  }
+  liffReady.then(sendTapLog_);
   Promise.all([loadFeed(), liffReady]).then(startApp);
 </script>
 </body>
