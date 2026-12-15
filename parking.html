@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>找周圍停車格</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    :root { --blue:#1D4ED8; --blue-d:#1E3A8A; --ink:#1a1a1a; --muted:#5b5b5b; --line:#e5e7eb; --bg:#f3f5f9; --btn:48px; --fab:64px;
+            --g:#15803D; --y:#D97706; --r:#DC2626; --n:#9CA3AF; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif; }
+    .app { display:flex; flex-direction:column; height:100%; position:relative; }
+    header { background:var(--blue); color:#fff; padding:8px 10px 0; flex-shrink:0; }
+    header h1 { margin:0 2px 6px; font-size:17px; font-weight:700; }
+    .modes { display:flex; gap:0; }
+    .modes button { flex:1; height:42px; border:0; background:transparent; color:rgba(255,255,255,.8); font-size:16px; font-weight:600; border-bottom:3px solid transparent; }
+    .modes button.on { color:#fff; border-bottom-color:#FDE68A; }
+    .search { display:flex; gap:8px; padding:8px 0 10px; }
+    .search input { flex:1; height:var(--btn); border:0; border-radius:10px; padding:0 12px; font-size:16px; min-width:0; }
+    .search button { height:var(--btn); border:0; border-radius:10px; font-size:16px; font-weight:700; padding:0 14px; background:#FDE68A; color:var(--blue-d); min-width:64px; }
+    .note { background:#FEF3C7; color:#7C4A03; padding:8px 14px; font-size:14px; flex-shrink:0; }
+    .note:empty { display:none; }
+    .notebtn { margin-left:8px; border:0; border-radius:8px; padding:4px 10px; background:#FDE68A; color:var(--blue-d); font-size:14px; font-weight:700; }
+    .greyperson { width:28px; height:40px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.3)); }
+    .greylabel { margin-top:1px; background:#6B7280; color:#fff; font-size:11px; line-height:16px; border-radius:4px; padding:0 5px; white-space:nowrap; }
+    .radii { display:flex; gap:8px; padding:8px 12px; background:#fff; border-bottom:1px solid var(--line); flex-shrink:0; }
+    .radii button { flex:1; height:var(--btn); border:0; border-radius:24px; font-size:16px; font-weight:700; background:#E8EEFB; color:var(--blue-d); }
+    .radii button.on { background:var(--blue); color:#fff; }
+    .stage { flex:1; min-height:0; position:relative; }
+    #map { height:100%; width:100%; background:#e6ebf2; }
+    .legend { position:absolute; left:8px; bottom:8px; z-index:1000; background:rgba(255,255,255,.95); border-radius:10px; padding:6px 8px; font-size:12px; line-height:1.5; box-shadow:0 1px 4px rgba(0,0,0,.2); }
+    .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin:0 3px 0 6px; vertical-align:-1px; }
+    .legend i.sq { border-radius:2px; }
+    .sheet { display:none; position:absolute; inset:0; background:#fff; overflow:auto; -webkit-overflow-scrolling:touch; z-index:1200; padding:8px 12px 24px; }
+    .sheet.on { display:block; }
+    .sheet h2 { margin:8px 4px 10px; font-size:18px; }
+    .sheet .close { float:right; height:40px; padding:0 12px; border:0; border-radius:8px; background:#E8EEFB; color:var(--blue-d); font-size:15px; font-weight:700; }
+    .tabs { display:flex; gap:6px; margin:0 4px 6px; clear:both; }
+    .tabs button { flex:1; height:40px; border:0; border-radius:20px; background:#EEF2F7; color:var(--blue-d); font-size:15px; font-weight:700; }
+    .tabs button.on { background:var(--blue); color:#fff; }
+    .card { display:flex; gap:10px; align-items:flex-start; border-bottom:1px solid var(--line); padding:12px 4px; }
+    .badge { flex-shrink:0; width:42px; height:42px; border-radius:10px; color:#fff; font-weight:800; font-size:18px; display:flex; align-items:center; justify-content:center; }
+    .card .body { flex:1; min-width:0; }
+    .card .t { font-weight:700; font-size:16px; }
+    .card .m { color:var(--muted); font-size:14px; margin-top:3px; line-height:1.5; }
+    .card .avail { font-weight:800; }
+    .nav { flex-shrink:0; align-self:center; height:44px; padding:0 12px; border:0; border-radius:10px; background:var(--blue); color:#fff; font-size:15px; font-weight:700; }
+    .help p { font-size:15px; line-height:1.65; margin:0 4px 10px; }
+    .fab { position:absolute; right:8px; top:50%; transform:translateY(-50%); z-index:1100; display:flex; flex-direction:column; gap:8px; }
+    .fab button { width:var(--fab); min-height:var(--fab); border:0; border-radius:14px; background:#fff; color:var(--blue-d); box-shadow:0 2px 8px rgba(0,0,0,.22); font-size:11px; font-weight:700; line-height:1.2; padding:6px 4px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
+    .fab button .ic { font-size:20px; line-height:1; }
+    .fab.collapsed button.tool { display:none; }
+    .fab #btnFold { min-height:40px; width:40px; margin-left:auto; font-size:16px; }
+    footer { font-size:11px; color:#6b7280; padding:6px 12px 8px; background:#fff; text-align:center; line-height:1.4; flex-shrink:0; }
+    .pinwrap { display:flex; flex-direction:column; align-items:center; width:64px; }
+    .ppin { width:26px; height:26px; border-radius:7px; color:#fff; font-weight:800; font-size:16px; display:flex; align-items:center; justify-content:center; border:2px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.4); }
+    .plabel { margin-top:1px; background:#1f2937; color:#fff; font-size:11px; line-height:16px; border-radius:4px; padding:0 5px; white-space:nowrap; box-shadow:0 1px 2px rgba(0,0,0,.3); }
+    .person { width:28px; height:40px; filter:drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+    .leaflet-popup-content { font-size:15px; line-height:1.45; min-width:190px; }
+    .popnav { margin-top:8px; display:inline-block; border:0; border-radius:8px; padding:8px 12px; background:var(--blue); color:#fff; font-size:14px; font-weight:700; }
+    .leaflet-control-zoom { margin-left:10px !important; margin-top:10px !important; }
+    .leaflet-control-attribution { font-size:9px; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>找周圍停車格</h1>
+    <div class="modes" role="tablist">
+      <button type="button" id="fAll" class="on" data-f="all">全部</button>
+      <button type="button" id="fStreet" data-f="street">路邊停車格</button>
+      <button type="button" id="fLot" data-f="lot">停車場</button>
+    </div>
+    <div class="search">
+      <input id="q" type="search" enterkeyhint="search" placeholder="輸入地址，例如鼎強街461巷" autocomplete="off">
+      <button type="button" id="btnSearch">搜尋</button>
+    </div>
+  </header>
+  <div class="note" id="note"></div>
+  <div class="radii" role="group" aria-label="查詢範圍">
+    <button type="button" data-r="300" class="on">300 公尺</button>
+    <button type="button" data-r="500">500 公尺</button>
+    <button type="button" data-r="1000">1 公里</button>
+  </div>
+  <div class="stage">
+    <div id="map"></div>
+    <div class="legend" id="legend"><b>空位</b><i style="background:var(--g)"></i>多<i style="background:var(--y)"></i>少<i style="background:var(--r)"></i>滿<i style="background:var(--n)"></i>無即時<br><i style="background:#22C55E;border:2px solid #fff;box-shadow:0 0 0 1px #15803D"></i>感測到的空格</div>
+    <aside class="fab" id="fab">
+      <button type="button" class="tool" id="btnHelp"><span class="ic">💬</span>小幫手</button>
+      <button type="button" class="tool" id="btnList"><span class="ic">📋</span>停車列表</button>
+      <button type="button" class="tool" id="btnRefresh"><span class="ic">🔄</span>更新空位</button>
+      <button type="button" class="tool" id="btnLoc"><span class="ic">📍</span>即時定位</button>
+      <button type="button" id="btnFold" title="收合選單">»</button>
+    </aside>
+    <section class="sheet" id="sheet" hidden>
+      <button type="button" class="close" id="btnCloseSheet">關閉</button>
+      <h2 id="sheetTitle"></h2>
+      <div id="sheetBody"></div>
+    </section>
+  </div>
+  <footer id="foot">資料：高雄市交通局停車資訊網・以現場為準</footer>
+</div>
+<script>
+  var LIFF_ID = '2013049588-C2SUZAuY';
+  var API_BASE = 'https://script.google.com/macros/s/AKfycbxRpDbhaq3s6NNy5EhZTxTo6ce0VerMHTXIsUEHdIohkDCUl-83vf20WrF_VzFPTTKFfA/exec';
+  var qp = new URLSearchParams(location.search);
+  var st = qp.get('liff.state') ? new URLSearchParams(String(qp.get('liff.state')).replace(/^[^?]*\?/, '')) : null;
+  function param(k, d){ return qp.get(k) || (st && st.get(k)) || d; }
+  // 本機測試才可改資料網址（正式網址一律用上面的 Apps Script）
+  if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && param('api', '')) API_BASE = param('api', '');
+  var DATA = { segments: [], lots: [], spaces: [], spaceGroups: [], note: '', office: { lat: 22.671556, lng: 120.326083 } };
+  var initR = parseInt(param('r', '300'), 10) || 300;
+  var radius = (initR === 500 || initR === 1000) ? initR : 300;
+  var filter = 'all', listTab = 'all';
+  var map, youMarker, circle, segLayer, lotLayer, spaceLayer, you = null;
+  var accCircle = null, gpsFix = null, gpsLocated = false, pendingRecenter = false, watchId = null;
+  var locNote = '', locNoteBtn = false, otherNote = '';
+  var fallbackOn = false, fallbackMarker = null, fallbackTimer = null, jsTimeoutTimer = null;
+  var locating = false, coarsePending = false, highPending = false, denied = false, highTried = false;
+  var pageStartAt = Date.now(), hiddenAt = 0, returnTimer = null;
+  var POOR_ACCURACY_M = 200;
+  var lastLoad = null, loadSeq = 0, loading = false;
+
+  function toRad(d){ return d * Math.PI / 180; }
+  function distM(a,b,c,d){
+    var R=6371000, dLat=toRad(c-a), dLng=toRad(d-b);
+    var x=Math.sin(dLat/2)**2 + Math.cos(toRad(a))*Math.cos(toRad(c))*Math.sin(dLng/2)**2;
+    return 2*R*Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
+  }
+  function distText(m){ return m < 1000 ? Math.max(10, Math.round(m/10)*10) + ' 公尺' : (Math.round(m/100)/10) + ' 公里'; }
+  function escHtml_(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function num(v){ var n = Number(v); return isFinite(n) ? n : null; }
+  function agoText(t){
+    if (!t) return '';
+    var min = Math.max(0, Math.round((Date.now()-t)/60000));
+    return min <= 0 ? '剛剛' : min + ' 分鐘前';
+  }
+
+  function setNote(extra){
+    if (extra !== undefined) otherNote = extra || '';
+    renderNote_();
+  }
+  function renderNote_(){
+    var el = document.getElementById('note');
+    if (!el) return;
+    var parts = [];
+    if (DATA.note) parts.push(escHtml_(DATA.note));
+    if (locNote) parts.push(escHtml_(locNote) + (locNoteBtn ? ' <button type="button" class="notebtn" id="btnRelocate">重新定位</button>' : ''));
+    if (otherNote && otherNote !== locNote) parts.push(escHtml_(otherNote));
+    el.innerHTML = parts.join(' ');
+    var b = document.getElementById('btnRelocate');
+    if (b) b.addEventListener('click', function(ev){ ev.stopPropagation(); safeLocate_('note'); });
+  }
+  function setLocNote(msg, withBtn){ locNote = msg || ''; locNoteBtn = !!withBtn && !!msg; renderNote_(); }
+
+  var PERSON_SVG = '<svg class="person" viewBox="0 0 32 44" aria-hidden="true"><circle cx="16" cy="8" r="6" fill="#2563EB" stroke="#fff" stroke-width="2"/><path d="M8 42 V24 c0-5 4-8 8-8s8 3 8 8 v18" fill="none" stroke="#2563EB" stroke-width="5" stroke-linecap="round"/><circle cx="16" cy="22" r="3" fill="#fff"/></svg>';
+  var C = { g:'#15803D', y:'#D97706', r:'#DC2626', n:'#9CA3AF' };
+
+  function clearFallback_(){
+    if (fallbackMarker) { map.removeLayer(fallbackMarker); fallbackMarker = null; }
+    fallbackOn = false;
+  }
+  function drawRadius_(lat, lng, grey){
+    if (circle) map.removeLayer(circle);
+    circle = grey
+      ? L.circle([lat, lng], { radius: radius, color:'#6B7280', fillColor:'#6B7280', fillOpacity:0.05, weight:2, dashArray:'6 6', interactive:false }).addTo(map)
+      : L.circle([lat, lng], { radius: radius, color:'#1D4ED8', fillColor:'#1D4ED8', fillOpacity:0.05, weight:2, interactive:false }).addTo(map);
+  }
+  function setYou(lat, lng, fly){
+    clearFallback_();
+    you = { lat: lat, lng: lng };
+    if (youMarker) map.removeLayer(youMarker);
+    youMarker = L.marker([lat, lng], {
+      icon: L.divIcon({ className:'', html:PERSON_SVG, iconSize:[28,40], iconAnchor:[14,38] }),
+      zIndexOffset: 1000
+    }).addTo(map).bindPopup('您的位置');
+    drawRadius_(lat, lng, false);
+    if (fly !== false) map.fitBounds(circle.getBounds().pad(0.1));
+    renderStops();
+  }
+  function drawAccuracy(lat, lng, acc){
+    if (accCircle) { map.removeLayer(accCircle); accCircle = null; }
+    if (!isFinite(acc) || acc <= 0) return;
+    accCircle = L.circle([lat, lng], {
+      radius: acc, color:'#2563EB', weight:1, opacity:0.6, fillColor:'#3B82F6', fillOpacity:0.12, interactive:false
+    }).addTo(map);
+  }
+
+  // ---------- 停車資料 ----------
+  // 位置移動超過 120 公尺、改範圍、或按更新才重新抓；否則只重畫（距離用目前位置重算）。
+  function renderStops(){ loadNear_(false); }
+  function loadNear_(force){
+    if (!you || !map) return;
+    var moved = !lastLoad || distM(lastLoad.lat, lastLoad.lng, you.lat, you.lng) > 120 || lastLoad.r !== radius;
+    if (!force && !moved) { renderAll_(); return; }
+    var seq = ++loadSeq;
+    loading = true;
+    if (!lastLoad) setNote('正在載入附近停車資料…');
+    var url = API_BASE + (API_BASE.indexOf('?') >= 0 ? '&' : '?') + 'page=parking&lat=' + you.lat.toFixed(5) + '&lng=' + you.lng.toFixed(5) + '&r=' + radius;
+    fetch(url).then(function(r){ return r.json(); }).then(function(d){
+      if (seq !== loadSeq) return;
+      loading = false;
+      if (!d || d.error) { DATA.note = (d && d.note) || '停車資料暫時抓不到，請稍後再試。'; setNote(''); return; }
+      DATA.segments = d.segments || []; DATA.lots = d.lots || []; DATA.spaces = d.spaces || []; DATA.spaceGroups = d.spaceGroups || [];
+      DATA.fetchedAt = d.fetchedAt; DATA.note = d.note || '';
+      lastLoad = { lat: you.lat, lng: you.lng, r: radius, at: Date.now() };
+      setNote('');
+      renderAll_();
+      if (document.getElementById('sheet').classList.contains('on') && document.getElementById('sheetTitle').textContent === '停車列表') showList();
+    }).catch(function(){
+      if (seq !== loadSeq) return;
+      loading = false;
+      DATA.note = '停車資料暫時載入失敗，請按「更新空位」再試一次。';
+      setNote('');
+    });
+  }
+
+  function segColor_(s){
+    if (!s.live || !s.total) return C.n;
+    var rate = s.free / s.total;
+    return rate > 0.5 ? C.g : rate > 0.2 ? C.y : C.r;
+  }
+  function lotColor_(l){
+    if (l.free == null || !l.total) return l.free === 0 ? C.r : C.n;
+    var rate = l.free / l.total;
+    return rate > 0.5 ? C.g : rate > 0.2 ? C.y : C.r;
+  }
+  function d_(lat, lng){ return you ? distM(you.lat, you.lng, lat, lng) : null; }
+  function navBtn_(lat, lng, name, cls){
+    return '<button type="button" class="' + (cls || 'nav') + '" data-nav="' + lat + ',' + lng + '" data-name="' + escHtml_(name) + '">導航</button>';
+  }
+
+  // 路邊卡片：把路段統計和感測空格依路段代碼合併
+  function streetRows_(){
+    var byId = {}, rows = [];
+    (DATA.segments || []).forEach(function(s){
+      var best = null;
+      (s.pts || []).forEach(function(p){ var d = d_(p[0], p[1]); if (best == null || d < best.d) best = { d: d, lat: p[0], lng: p[1] }; });
+      var row = { kind:'street', id: s.id, name: s.name, total: s.total, used: s.used, free: s.free, live: s.live, fee: s.fee,
+        lat: best ? best.lat : s.lat, lng: best ? best.lng : s.lng, dist: best ? best.d : d_(s.lat, s.lng), sensed: 0 };
+      row.color = segColor_(row);
+      byId[s.id] = row; rows.push(row);
+    });
+    (DATA.spaceGroups || []).forEach(function(g){
+      var row = g.seg && byId[g.seg];
+      var gd = d_(g.lat, g.lng);
+      if (row) {
+        row.sensed = g.count;
+        if (gd != null && gd < row.dist) { row.lat = g.lat; row.lng = g.lng; row.dist = gd; }
+      } else {
+        rows.push({ kind:'street', id: g.seg, name: g.road, total: 0, used: 0, free: null, live: false, fee: '', lat: g.lat, lng: g.lng, dist: gd, sensed: g.count, color: C.g });
+      }
+    });
+    // 最近的那一格空格當導航點
+    (DATA.spaces || []).forEach(function(p){
+      var row = byId[p.seg] || rows.filter(function(r){ return r.id === p.seg; })[0];
+      if (!row) return;
+      var d = d_(p.lat, p.lng);
+      if (row.nearSpace == null || d < row.nearSpace.d) row.nearSpace = { d: d, lat: p.lat, lng: p.lng };
+    });
+    rows.forEach(function(r){
+      if (r.nearSpace) { r.lat = r.nearSpace.lat; r.lng = r.nearSpace.lng; r.dist = r.nearSpace.d; }
+      // 有感測到空格就以感測為準（路段統計常比較慢）
+      if (r.sensed > 0) r.color = r.sensed >= 3 ? C.g : C.y;
+    });
+    return rows;
+  }
+  function lotRows_(){
+    return (DATA.lots || []).map(function(l){
+      var row = Object.assign({ kind:'lot' }, l);
+      row.dist = d_(l.lat, l.lng);
+      row.color = lotColor_(l);
+      return row;
+    });
+  }
+  function availText_(r){
+    if (r.kind === 'lot') {
+      if (r.free == null) return '<span class="avail" style="color:' + C.n + '">無即時資料，依現場為準</span>' + (r.total ? '（約 ' + r.total + ' 格）' : '');
+      return '<span class="avail" style="color:' + r.color + '">剩 ' + r.free + ' 格</span>' + (r.total ? ' / 共 ' + r.total + ' 格' : '');
+    }
+    var parts = [];
+    if (r.sensed) parts.push('<span class="avail" style="color:' + r.color + '">感測到 ' + r.sensed + ' 個空格</span>');
+    if (r.live) parts.push(r.sensed ? '路段統計約剩 ' + r.free + ' / ' + r.total + ' 格' : '<span class="avail" style="color:' + r.color + '">約剩 ' + r.free + ' 格</span> / 共 ' + r.total + ' 格');
+    else if (r.total) parts.push((r.sensed ? '' : '<span class="avail" style="color:' + C.n + '">無即時資料</span>') + '（共 ' + r.total + ' 格）');
+    return parts.join('<br>') || '<span class="avail" style="color:' + C.n + '">無即時資料</span>';
+  }
+  function sortByDist_(rows){ return rows.sort(function(a,b){ return (a.dist == null ? 1e9 : a.dist) - (b.dist == null ? 1e9 : b.dist); }); }
+  function inRange_(r){ return r.dist == null || r.dist <= radius + 30; }
+
+  function renderAll_(){
+    if (!map) return;
+    [segLayer, lotLayer, spaceLayer].forEach(function(l){ if (l) l.clearLayers(); });
+    if (!segLayer) segLayer = L.layerGroup().addTo(map);
+    if (!lotLayer) lotLayer = L.layerGroup().addTo(map);
+    if (!spaceLayer) spaceLayer = L.layerGroup().addTo(map);
+    var showStreet = filter !== 'lot', showLot = filter !== 'street';
+    if (showStreet) {
+      streetRows_().filter(inRange_).forEach(function(r){
+        var seg = (DATA.segments || []).filter(function(s){ return s.id === r.id; })[0];
+        var pop = function(){ return '<b>' + escHtml_(r.name) + '</b>（路邊）<br>' + (r.dist != null ? '距離約 ' + distText(r.dist) + '<br>' : '') + availText_(r) + (r.fee ? '<br><span style="color:#555;font-size:13px">' + escHtml_(r.fee) + '</span>' : '') + '<br>' + navBtn_(r.lat, r.lng, r.name, 'popnav'); };
+        if (seg) (seg.pts || []).forEach(function(p){
+          L.circleMarker([p[0], p[1]], { radius: 6, color:'#fff', weight:2, fillColor: r.color, fillOpacity: 0.95 }).addTo(segLayer).bindPopup(pop);
+        });
+        if (seg && seg.pts && seg.pts.length > 1) L.polyline(seg.pts, { color: r.color, weight: 5, opacity: 0.55 }).addTo(segLayer).bindPopup(pop);
+      });
+      (DATA.spaces || []).forEach(function(p){
+        var d = d_(p.lat, p.lng);
+        if (d != null && d > radius + 30) return;
+        L.circleMarker([p.lat, p.lng], { radius: 5, color:'#15803D', weight:2, fillColor:'#22C55E', fillOpacity: 1 }).addTo(spaceLayer)
+          .bindPopup(function(){ return '<b>空格</b>（' + escHtml_(p.road || '路邊') + '）<br>' + (d != null ? '距離約 ' + distText(d) + '<br>' : '') + '地磁／智慧車格感測為空位<br>' + navBtn_(p.lat, p.lng, p.road || '路邊空格', 'popnav'); });
+      });
+    }
+    if (showLot) {
+      lotRows_().filter(inRange_).forEach(function(r){
+        var label = r.free == null ? '依現場' : ('空 ' + r.free);
+        L.marker([r.lat, r.lng], {
+          icon: L.divIcon({ className:'', html:'<div class="pinwrap"><span class="ppin" style="background:' + r.color + '">P</span><span class="plabel">' + label + '</span></div>', iconSize:[64,46], iconAnchor:[32,14] }),
+          zIndexOffset: 500
+        }).addTo(lotLayer).bindPopup(function(){
+          return '<b>' + escHtml_(r.name) + '</b>' + (r.type ? '（' + escHtml_(r.type) + '）' : '') + '<br>' + (r.dist != null ? '距離約 ' + distText(r.dist) + '<br>' : '') + availText_(r) +
+            (r.hours ? '<br>營業：' + escHtml_(r.hours) : '') + (r.fee ? '<br><span style="color:#555;font-size:13px">' + escHtml_(r.fee) + '</span>' : '') + '<br>' + navBtn_(r.lat, r.lng, r.name, 'popnav');
+        });
+      });
+    }
+    var f = document.getElementById('foot');
+    if (f) f.textContent = '資料：高雄市交通局停車資訊網' + (DATA.fetchedAt ? '（' + agoText(DATA.fetchedAt) + '更新）' : '') + '・以現場為準';
+  }
+
+  function listHtml_(){
+    var rows = [];
+    if (listTab !== 'lot') rows = rows.concat(streetRows_());
+    if (listTab !== 'street') rows = rows.concat(lotRows_());
+    rows = sortByDist_(rows.filter(inRange_));
+    var tabs = '<div class="tabs"><button type="button" data-tab="all" class="' + (listTab==='all'?'on':'') + '">全部</button><button type="button" data-tab="street" class="' + (listTab==='street'?'on':'') + '">路邊</button><button type="button" data-tab="lot" class="' + (listTab==='lot'?'on':'') + '">停車場</button></div>';
+    if (!you) return tabs + '<div class="card"><div class="body">請先定位或輸入地址。</div></div>';
+    if (!rows.length) return tabs + '<div class="card"><div class="body">' + (loading ? '正在載入…' : '這個範圍內沒有停車資料，請改試更大範圍。') + '</div></div>';
+    return tabs + rows.map(function(r){
+      var badge = r.kind === 'lot' ? 'P' : '路';
+      return '<div class="card"><div class="badge" style="background:' + r.color + '">' + badge + '</div><div class="body">' +
+        '<div class="t">' + escHtml_(r.name) + (r.kind === 'lot' ? '' : '（路邊）') + '</div>' +
+        '<div class="m">' + (r.dist != null ? '距離約 ' + distText(r.dist) + '<br>' : '') + availText_(r) +
+        (r.kind === 'lot' && r.hours ? '<br>營業：' + escHtml_(r.hours) : '') + '</div></div>' + navBtn_(r.lat, r.lng, r.name) + '</div>';
+    }).join('');
+  }
+  function openSheet(title, html){
+    document.getElementById('sheetTitle').textContent = title;
+    document.getElementById('sheetBody').innerHTML = html;
+    var sh = document.getElementById('sheet');
+    sh.hidden = false; sh.classList.add('on');
+  }
+  function closeSheet(){
+    var sh = document.getElementById('sheet');
+    sh.classList.remove('on'); sh.hidden = true;
+    setTimeout(function(){ if (map) map.invalidateSize(); }, 80);
+  }
+  function showList(){ openSheet('停車列表', listHtml_()); }
+  function showHelp(){
+    openSheet('小幫手',
+      '<div class="help">'+
+      '<p>這是鼎強里的「找周圍停車格」，會顯示您附近的路邊停車格和停車場，最近的排前面。</p>'+
+      '<p>• 綠色＝空位多、橘色＝空位少、紅色＝快滿或滿、灰色＝沒有即時資料（依現場為準）。</p>'+
+      '<p>• 小綠點是地磁／智慧車格感測到的空格，點一下可以直接導航過去。</p>'+
+      '<p>• 「P」是停車場，標籤上是剩餘格數。</p>'+
+      '<p>• 按「導航」會打開 Google 地圖幫您開車過去。</p>'+
+      '<p>空位資料約每 1～2 分鐘更新一次，開到現場可能已被停走，請以現場為準。資料來源：高雄市政府交通局 公有停車場服務資訊網。</p>'+
+      '</div>');
+  }
+  function openNav_(lat, lng){
+    var url = 'https://www.google.com/maps/dir/?api=1&destination=' + lat + ',' + lng + '&travelmode=driving';
+    try {
+      if (window.liff && liff.isInClient && liff.isInClient()) { liff.openWindow({ url: url, external: true }); return; }
+    } catch (e) {}
+    window.open(url, '_blank');
+  }
+  function doSearch(){
+    var q = document.getElementById('q').value.trim();
+    if (!q) return;
+    setNote('正在搜尋地址…');
+    var url = API_BASE + (API_BASE.indexOf('?') >= 0 ? '&' : '?') + 'page=garbage&api=geocode&q=' + encodeURIComponent(q);
+    fetch(url).then(function(r){ return r.json(); }).then(function(g){
+      if (g && g.lat) { setNote(''); setLocNote(''); setYou(g.lat, g.lng, true); if (accCircle) { map.removeLayer(accCircle); accCircle = null; } }
+      else setNote('找不到這個地址（只查高雄市）。請再輸入路名和門牌。');
+    }).catch(function(){ setNote('地址查詢暫時失敗，請稍後再試。'); });
+  }
+
+  // ---------- 定位（與「查附近垃圾點」相同的邏輯） ----------
+  function accuracyText(acc){
+    return '定位誤差約 ' + (acc >= 1000 ? (Math.round(acc/100)/10) + ' 公里' : Math.round(acc) + ' 公尺') + '，可能不準。請開啟手機 GPS，或改輸入地址。';
+  }
+  function errText_(err){
+    var code = err && err.code;
+    var name = code === 1 ? '定位權限被拒絕' : code === 2 ? '無法取得位置' : code === 3 ? '定位逾時' : '定位失敗';
+    var detail = err && err.message ? String(err.message).slice(0, 60) : '';
+    return name + '（錯誤碼 ' + (code == null ? '無' : code) + (detail ? '：' + detail : '') + '）';
+  }
+  var GREY_PERSON_SVG = '<svg class="greyperson" viewBox="0 0 32 44" aria-hidden="true"><circle cx="16" cy="8" r="6" fill="#9CA3AF" stroke="#fff" stroke-width="2"/><path d="M8 42 V24 c0-5 4-8 8-8s8 3 8 8 v18" fill="none" stroke="#9CA3AF" stroke-width="5" stroke-linecap="round"/><circle cx="16" cy="22" r="3" fill="#fff"/></svg>';
+
+  // 沒有定位時：灰色人像在服務處，標示「未取得定位，先顯示服務處」，外圈 300 公尺
+  function showFallback_(reason){
+    if (gpsFix) return;
+    var office = (DATA && DATA.office) || { lat: 22.671556, lng: 120.326083 };
+    if (!fallbackOn) {
+      fallbackOn = true;
+      you = { lat: office.lat, lng: office.lng };
+      if (youMarker) { map.removeLayer(youMarker); youMarker = null; }
+      fallbackMarker = L.marker([office.lat, office.lng], {
+        icon: L.divIcon({ className:'', html:'<div class="pinwrap" style="width:150px;margin-left:-61px">'+GREY_PERSON_SVG+'<span class="greylabel">未取得定位，先顯示服務處</span></div>', iconSize:[28,40], iconAnchor:[14,38] }),
+        zIndexOffset: 1000
+      }).addTo(map).bindPopup('未取得定位，先顯示服務處');
+      if (circle) map.removeLayer(circle);
+      circle = L.circle([office.lat, office.lng], { radius: radius, color:'#6B7280', fillColor:'#6B7280', fillOpacity:0.06, weight:2, dashArray:'6 6' }).addTo(map);
+      map.fitBounds(circle.getBounds().pad(0.15));
+      renderStops();
+    }
+    setLocNote(reason, true);
+  }
+
+  // kind: 'coarse'（快速粗略）或 'high'（GPS 精確）。粗略定位不會蓋掉比較新、比較準的定位。
+  function acceptFix_(fix, kind){
+    if (!gpsFix) return true;
+    if (kind === 'coarse') {
+      if (gpsFix.kind === 'high') return false;
+      if (fix.ts < gpsFix.ts) return false;
+      if (isFinite(fix.acc) && isFinite(gpsFix.acc) && fix.acc > gpsFix.acc * 1.5 && Date.now() - gpsFix.at < 60000) return false;
+    }
+    if (kind === 'high' && gpsFix.kind === 'high' && fix.ts < gpsFix.ts && Date.now() - gpsFix.at < 30000) return false;
+    return true;
+  }
+  function applyFix_(pos, kind, recenter){
+    var c = pos.coords || {};
+    var fix = { lat: Number(c.latitude), lng: Number(c.longitude), acc: Number(c.accuracy), ts: Number(pos.timestamp) || Date.now(), at: Date.now(), kind: kind };
+    if (!isFinite(fix.lat) || !isFinite(fix.lng)) return false;
+    if (!acceptFix_(fix, kind)) return false;
+    var first = !gpsFix;
+    gpsFix = fix; gpsLocated = true; denied = false;
+    clearTimeout(fallbackTimer); fallbackTimer = null;
+    clearTimeout(jsTimeoutTimer); jsTimeoutTimer = null;
+    setYou(fix.lat, fix.lng, !!(recenter || first || pendingRecenter));
+    pendingRecenter = false;
+    drawAccuracy(fix.lat, fix.lng, fix.acc);
+    if (isFinite(fix.acc) && fix.acc > POOR_ACCURACY_M) setLocNote(accuracyText(fix.acc) + (kind === 'coarse' ? '（目前是粗略定位）' : ''), false);
+    else setLocNote('', false);
+    startWatchAfterFix_();
+    return true;
+  }
+
+  function armFallbackTimer_(ms){
+    clearTimeout(fallbackTimer);
+    fallbackTimer = setTimeout(function(){
+      fallbackTimer = null;
+      try {
+        if (gpsFix) return;
+        showFallback_('尚未取得定位（超過 ' + Math.round(ms/1000) + ' 秒沒有回應）。請確認手機定位已開啟、允許 LINE 使用定位，或改輸入地址。');
+      } catch (e) { /* ignore */ }
+    }, ms);
+  }
+
+  // 主要路徑：跟舊版一樣的 getCurrentPosition（快速粗略：不要求高精度、可用 2 分鐘內的快取）
+  function requestCoarse_(manual){
+    if (!navigator.geolocation) return;
+    if (coarsePending && !manual) return;
+    coarsePending = true;
+    var done = false;
+    var guard = setTimeout(function(){ if (!done) { done = true; coarsePending = false; onLocateFail_({ code: 3, message: 'JS 等待逾時' }); } }, 10000);
+    try {
+      navigator.geolocation.getCurrentPosition(function(pos){
+        if (done) { /* 已經逾時才回來：仍然採用 */ }
+        done = true; clearTimeout(guard); coarsePending = false;
+        try { applyFix_(pos, 'coarse', manual); } catch (e) { setLocNote('定位處理錯誤：' + (e && e.message || e), true); }
+      }, function(err){
+        if (done) return;
+        done = true; clearTimeout(guard); coarsePending = false;
+        onLocateFail_(err);
+      }, { enableHighAccuracy: false, maximumAge: 120000, timeout: 8000 });
+    } catch (e) {
+      done = true; clearTimeout(guard); coarsePending = false;
+      onLocateFail_({ code: null, message: '呼叫定位失敗：' + (e && e.message || e) });
+    }
+  }
+  // 精確定位（舊版的設定：高精度、可用 30 秒內的快取）。只在粗略定位失敗、或按「重新定位」時另外要一次。
+  function requestHigh_(manual){
+    if (!navigator.geolocation || highPending) return;
+    highPending = true;
+    var done = false;
+    var guard = setTimeout(function(){ if (!done) { done = true; highPending = false; onLocateFail_({ code: 3, message: 'JS 等待逾時' }); } }, 16000);
+    try {
+      navigator.geolocation.getCurrentPosition(function(pos){
+        done = true; clearTimeout(guard); highPending = false;
+        try { applyFix_(pos, 'high', manual); } catch (e) { setLocNote('定位處理錯誤：' + (e && e.message || e), true); }
+      }, function(err){
+        if (done) return;
+        done = true; clearTimeout(guard); highPending = false;
+        onLocateFail_(err);
+      }, { enableHighAccuracy: true, maximumAge: 30000, timeout: 15000 });
+    } catch (e) {
+      done = true; clearTimeout(guard); highPending = false;
+      onLocateFail_({ code: null, message: '呼叫定位失敗：' + (e && e.message || e) });
+    }
+  }
+  function onLocateFail_(err){
+    try {
+      var code = err && err.code;
+      if (code === 1) denied = true;
+      if (gpsFix) {
+        setLocNote(errText_(err) + '，地圖上的「您的位置」可能不是最新。', true);
+        return;
+      }
+      if (code === 1) {
+        showFallback_(errText_(err) + '。請到手機設定允許 LINE 使用定位，或改輸入地址。');
+        return;
+      }
+      // 粗略定位失敗：改試一次精確定位（舊版設定）
+      if (!highPending && !highTried) { highTried = true; requestHigh_(false); }
+      if (!gpsFix) setLocNote(errText_(err) + '，正在再試一次…', false);
+    } catch (e) { /* ignore */ }
+  }
+
+  // 位置追蹤：只在已經拿到第一次定位之後才開始，而且不重啟
+  function startWatchAfterFix_(){
+    if (!navigator.geolocation || watchId != null || !gpsFix) return;
+    try {
+      watchId = navigator.geolocation.watchPosition(function(pos){
+        try { applyFix_(pos, 'high', false); } catch (e) { /* ignore */ }
+      }, function(err){
+        if (err && err.code === 1) { denied = true; }
+        if (gpsFix) setLocNote(errText_(err) + '，地圖上的「您的位置」可能不是最新。', true);
+      }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+    } catch (e) { watchId = null; }
+  }
+
+  // 使用者按「即時定位」或提示列的「重新定位」
+  function locateNow_(){
+    otherNote = '';
+    setLocNote('正在定位…', false);
+    if (!navigator.geolocation) { showFallback_('這個瀏覽器不支援定位，請改輸入地址。'); return; }
+    pendingRecenter = true;
+    highTried = false;
+    if (gpsFix) { setYou(gpsFix.lat, gpsFix.lng, true); pendingRecenter = false; }
+    requestCoarse_(true);
+    clearTimeout(jsTimeoutTimer);
+    jsTimeoutTimer = setTimeout(function(){
+      jsTimeoutTimer = null;
+      if (!gpsFix) showFallback_('定位沒有回應（超過 10 秒）。請確認手機定位已開啟、允許 LINE 使用定位，或改輸入地址。');
+    }, 10000);
+  }
+  function safeLocate_(from){
+    try { locateNow_(); }
+    catch (e) { try { setLocNote('定位按鈕發生錯誤：' + (e && e.message || e), true); } catch (e2) {} }
+  }
+
+  // 回到頁面：LINE 開啟 LIFF 時會亂發 visibilitychange/pageshow，所以前 5 秒忽略、之後合併（debounce），
+  // 而且不停止、不重啟追蹤，只在離開超過 30 秒才再要一次定位。
+  function onReturn_(){
+    if (Date.now() - pageStartAt < 5000) return;
+    clearTimeout(returnTimer);
+    returnTimer = setTimeout(function(){
+      returnTimer = null;
+      try {
+        var away = hiddenAt ? Date.now() - hiddenAt : 0;
+        hiddenAt = 0;
+        if (away < 30000 && gpsFix) return;
+        if (denied) return;
+        requestCoarse_(false);
+      } catch (e) { /* ignore */ }
+    }, 1500);
+  }
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+    onReturn_();
+  });
+  window.addEventListener('pageshow', function(ev){ if (ev.persisted) onReturn_(); });
+
+  function startApp(){
+    // 彈出框避開右側按鈕
+    L.Popup.prototype.options.maxWidth = 250;
+    L.Popup.prototype.options.autoPanPaddingTopLeft = L.point(10, 10);
+    L.Popup.prototype.options.autoPanPaddingBottomRight = L.point(84, 20);
+    map = L.map('map', { zoomControl:true, attributionControl:true });
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+    var office = DATA.office;
+    map.setView([office.lat, office.lng], 17);
+    setNote('');
+
+    document.querySelectorAll('.radii button').forEach(function(btn){
+      btn.classList.toggle('on', parseInt(btn.getAttribute('data-r'),10) === radius);
+      btn.addEventListener('click', function(){
+        radius = parseInt(this.getAttribute('data-r'),10);
+        document.querySelectorAll('.radii button').forEach(function(b){ b.classList.toggle('on', b===btn); });
+        if (!you) return;
+        if (fallbackOn) { drawRadius_(you.lat, you.lng, true); map.fitBounds(circle.getBounds().pad(0.15)); renderStops(); }
+        else setYou(you.lat, you.lng, true);
+      });
+    });
+    document.querySelectorAll('.modes button').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        filter = this.getAttribute('data-f');
+        document.querySelectorAll('.modes button').forEach(function(b){ b.classList.toggle('on', b===btn); });
+        listTab = filter;
+        renderAll_();
+      });
+    });
+    document.getElementById('btnSearch').addEventListener('click', doSearch);
+    document.getElementById('q').addEventListener('keydown', function(ev){ if (ev.key==='Enter') doSearch(); });
+    document.getElementById('btnHelp').addEventListener('click', showHelp);
+    document.getElementById('btnList').addEventListener('click', showList);
+    document.getElementById('btnRefresh').addEventListener('click', function(){ loadNear_(true); });
+    document.getElementById('btnLoc').addEventListener('click', function(){ safeLocate_('fab'); });
+    document.getElementById('btnFold').addEventListener('click', function(){
+      var fab = document.getElementById('fab');
+      var on = fab.classList.toggle('collapsed');
+      this.textContent = on ? '«' : '»';
+      this.title = on ? '展開選單' : '收合選單';
+    });
+    document.getElementById('btnCloseSheet').addEventListener('click', closeSheet);
+    document.addEventListener('click', function(ev){
+      var t = ev.target.closest && ev.target.closest('[data-nav], [data-tab]');
+      if (!t) return;
+      if (t.hasAttribute('data-tab')) { listTab = t.getAttribute('data-tab'); showList(); return; }
+      var ll = t.getAttribute('data-nav').split(',');
+      openNav_(ll[0], ll[1]);
+    });
+
+    // 網址的 lat/lng 只決定一開始地圖看哪裡，不當成「您的位置」
+    var slat = parseFloat(param('lat', '')), slng = parseFloat(param('lng', ''));
+    if (isFinite(slat) && isFinite(slng)) map.setView([slat, slng], 17);
+    setLocNote('正在定位…');
+    try {
+      if (!navigator.geolocation) showFallback_('這個瀏覽器不支援定位，請改輸入地址。');
+      else { requestCoarse_(false); armFallbackTimer_(10000); }
+    } catch (e) { setLocNote('定位啟動錯誤：' + (e && e.message || e), true); }
+    if (param('tab', '') === 'list') showList();
+    // 每 60 秒更新空位（畫面在背景時不抓）
+    setInterval(function(){ if (document.visibilityState !== 'hidden' && you) loadNear_(true); }, 60000);
+  }
+  var liffReady = (window.liff && LIFF_ID) ? liff.init({ liffId: LIFF_ID }).catch(function(){}) : Promise.resolve();
+  // LIFF 初始化最多等 3 秒，避免卡住地圖
+  Promise.race([liffReady, new Promise(function(r){ setTimeout(r, 3000); })]).then(startApp);
+</script>
+</body>
+</html>
