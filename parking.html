@@ -697,7 +697,7 @@
     } catch (e) { /* 忽略 */ }
   }
   try {
-    liffReady.then(function(){ setTimeout(function(){ try { sendTapLog_(); } catch (e) {} }, 5000); }).catch(function(){});
+    liffReady.then(function(){ setTimeout(function(){ try { sendTapLog_(); } catch (e) {} }, 0); }).catch(function(){});
   } catch (e) { /* 忽略 */ }
   // LIFF 初始化最多等 3 秒，避免卡住地圖
   Promise.race([liffReady, new Promise(function(r){ setTimeout(r, 3000); })]).then(startApp);

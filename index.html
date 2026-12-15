@@ -643,7 +643,7 @@
     } catch (e) { /* 忽略 */ }
   }
   try {
-    liffReady.then(function(){ setTimeout(function(){ try { sendTapLog_(); } catch (e) {} }, 5000); }).catch(function(){});
+    liffReady.then(function(){ setTimeout(function(){ try { sendTapLog_(); } catch (e) {} }, 0); }).catch(function(){});
   } catch (e) { /* 忽略 */ }
   Promise.all([loadFeed(), liffReady]).then(startApp);
 </script>
