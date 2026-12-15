@@ -352,6 +352,16 @@
   // kind: 'coarse'（快速粗略）或 'high'（GPS 精確）。粗略定位不會蓋掉比較新、比較準的定位。
   function acceptFix_(fix, kind){
     if (!gpsFix) return true;
+    // 防止「瞬間移動」：Android 的追蹤偶爾會丟出誤差很大的網路／基地台定位（常差好幾公里），
+    // 精度明顯比現在的差、又跳很遠就忽略，不然人像、圓圈和標記會一起跑到畫面外。
+    try {
+      var jump = distM(gpsFix.lat, gpsFix.lng, fix.lat, fix.lng);
+      var worse = !isFinite(gpsFix.acc) || !isFinite(fix.acc) ? false : fix.acc > gpsFix.acc * 1.5;
+      if (isFinite(fix.acc) && fix.acc > 3000) return false;
+      if (worse && jump > Math.max(300, gpsFix.acc + fix.acc) && Date.now() - gpsFix.at < 10 * 60000) return false;
+      var dt = Math.max(1, (fix.at - gpsFix.at) / 1000);
+      if (jump > 2000 && jump / dt > 80 && fix.acc > 100) return false;
+    } catch (e) { /* ignore */ }
     if (kind === 'coarse') {
       if (gpsFix.kind === 'high') return false;
       if (fix.ts < gpsFix.ts) return false;
@@ -617,19 +627,24 @@
     : Promise.resolve();
 
   // 地圖按鈕紀錄（2026-12-15）：在 LINE 一對一聊天中開啟時，送出「查附近垃圾點」讓里長知道誰點了按鈕。
-  // 每次開啟只送一次；任何失敗都不影響地圖。
+  // 完全獨立於地圖：地圖啟動 5 秒後才在背景執行，全部包在 try/catch 與 Promise.catch 裡，
+  // 失敗、被拒絕（沒有 chat_message.write 權限）、或 SDK 不存在都不會影響地圖。
   var tapLogSent_ = false;
   function sendTapLog_() {
     if (tapLogSent_) return;
     try {
-      if (!window.liff || !liff.isInClient || !liff.isInClient()) return;
-      var c = liff.getContext ? liff.getContext() : null;
+      if (!window.liff || typeof liff.isInClient !== 'function' || !liff.isInClient()) return;
+      var c = typeof liff.getContext === 'function' ? liff.getContext() : null;
       if (!c || c.type !== 'utou') return;
+      if (typeof liff.sendMessages !== 'function') return;
       tapLogSent_ = true;
-      Promise.resolve(liff.sendMessages([{ type: 'text', text: '查附近垃圾點' }])).catch(function(){});
+      var pr = liff.sendMessages([{ type: 'text', text: '查附近垃圾點' }]);
+      if (pr && typeof pr.then === 'function') pr.then(function(){}, function(){});
     } catch (e) { /* 忽略 */ }
   }
-  liffReady.then(sendTapLog_);
+  try {
+    liffReady.then(function(){ setTimeout(function(){ try { sendTapLog_(); } catch (e) {} }, 5000); }).catch(function(){});
+  } catch (e) { /* 忽略 */ }
   Promise.all([loadFeed(), liffReady]).then(startApp);
 </script>
 </body>

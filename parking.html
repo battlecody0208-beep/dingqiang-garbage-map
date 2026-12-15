@@ -122,7 +122,7 @@
   var locating = false, coarsePending = false, highPending = false, denied = false, highTried = false;
   var pageStartAt = Date.now(), hiddenAt = 0, returnTimer = null;
   var POOR_ACCURACY_M = 200;
-  var lastLoad = null, loadSeq = 0, loading = false;
+  var lastLoad = null, loadSeq = 0, loading = false, searchSeq = 0, manualCenter = false, hasGoodData = false, outsideShown_ = false;
 
   function toRad(d){ return d * Math.PI / 180; }
   function distM(a,b,c,d){
@@ -200,12 +200,24 @@
     loading = true;
     if (!lastLoad) setNote('正在載入附近停車資料…');
     var url = API_BASE + (API_BASE.indexOf('?') >= 0 ? '&' : '?') + 'page=parking&lat=' + you.lat.toFixed(5) + '&lng=' + you.lng.toFixed(5) + '&r=' + radius;
-    fetch(url).then(function(r){ return r.json(); }).then(function(d){
-      if (seq !== loadSeq) return;
+    fetch(url).then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function(d){
+      if (seq !== loadSeq) return;          // 較舊的回應晚到：直接忽略
       loading = false;
-      if (!d || d.error) { DATA.note = (d && d.note) || '停車資料暫時抓不到，請稍後再試。'; setNote(''); return; }
+      var n = d ? ((d.segments || []).length + (d.lots || []).length + (d.spaces || []).length) : 0;
+      // 失敗、空白、或「抓不到／過舊」的空回應：保留上一份好的資料和標記，只更新提示
+      if (!d || d.error || (n === 0 && (d.note || d.stale) && hasGoodData)) {
+        DATA.note = (d && d.note) || '停車資料暫時抓不到，先顯示剛才的資料。';
+        setNote('');
+        if (hasGoodData) renderAll_();
+        return;
+      }
       DATA.segments = d.segments || []; DATA.lots = d.lots || []; DATA.spaces = d.spaces || []; DATA.spaceGroups = d.spaceGroups || [];
       DATA.fetchedAt = d.fetchedAt; DATA.note = d.note || '';
+      if (!inService_(you)) {
+        DATA.note = '您目前不在高雄市，先顯示鼎強里服務處附近的停車資料。';
+        if (!outsideShown_) { outsideShown_ = true; try { map.setView([DATA.office.lat, DATA.office.lng], 16); } catch (e) {} }
+      }
+      hasGoodData = n > 0 || hasGoodData;
       lastLoad = { lat: you.lat, lng: you.lng, r: radius, at: Date.now() };
       setNote('');
       renderAll_();
@@ -213,8 +225,9 @@
     }).catch(function(){
       if (seq !== loadSeq) return;
       loading = false;
-      DATA.note = '停車資料暫時載入失敗，請按「更新空位」再試一次。';
+      DATA.note = hasGoodData ? '停車資料更新失敗，先顯示剛才的資料。' : '停車資料暫時載入失敗，請按「更新空位」再試一次。';
       setNote('');
+      if (hasGoodData) renderAll_();
     });
   }
 
@@ -288,28 +301,36 @@
     return parts.join('<br>') || '<span class="avail" style="color:' + C.n + '">無即時資料</span>';
   }
   function sortByDist_(rows){ return rows.sort(function(a,b){ return (a.dist == null ? 1e9 : a.dist) - (b.dist == null ? 1e9 : b.dist); }); }
-  function inRange_(r){ return r.dist == null || r.dist <= radius + 30; }
+  // 伺服器對高雄以外的座標會改用服務處當中心；畫面也要用同一個中心篩選，不然會全部被濾掉
+  function inService_(p){ return p && Math.abs(p.lat - 22.7) <= 0.6 && Math.abs(p.lng - 120.4) <= 0.6; }
+  function rangeCenter_(){ return inService_(you) ? you : DATA.office; }
+  function inRange_(r){
+    if (r.dist == null) return true;
+    if (inService_(you)) return r.dist <= radius + 30;
+    return distM(DATA.office.lat, DATA.office.lng, r.lat, r.lng) <= radius + 30;
+  }
 
   function renderAll_(){
+    try { renderAllInner_(); } catch (e) { try { console.error('renderAll_', e); setNote('地圖標記更新發生錯誤，已保留原本的畫面。'); } catch (e2) {} }
+  }
+  function renderAllInner_(){
     if (!map) return;
-    [segLayer, lotLayer, spaceLayer].forEach(function(l){ if (l) l.clearLayers(); });
-    if (!segLayer) segLayer = L.layerGroup().addTo(map);
-    if (!lotLayer) lotLayer = L.layerGroup().addTo(map);
-    if (!spaceLayer) spaceLayer = L.layerGroup().addTo(map);
+    // 先畫在新的圖層，全部成功才換掉舊的；中途出錯就保留原本的標記
+    var nSeg = L.layerGroup(), nLot = L.layerGroup(), nSpace = L.layerGroup();
     var showStreet = filter !== 'lot', showLot = filter !== 'street';
     if (showStreet) {
       streetRows_().filter(inRange_).forEach(function(r){
         var seg = (DATA.segments || []).filter(function(s){ return s.id === r.id; })[0];
         var pop = function(){ return '<b>' + escHtml_(r.name) + '</b>（路邊）<br>' + (r.dist != null ? '距離約 ' + distText(r.dist) + '<br>' : '') + availText_(r) + (r.fee ? '<br><span style="color:#555;font-size:13px">' + escHtml_(r.fee) + '</span>' : '') + '<br>' + navBtn_(r.lat, r.lng, r.name, 'popnav'); };
         if (seg) (seg.pts || []).forEach(function(p){
-          L.circleMarker([p[0], p[1]], { radius: 6, color:'#fff', weight:2, fillColor: r.color, fillOpacity: 0.95 }).addTo(segLayer).bindPopup(pop);
+          L.circleMarker([p[0], p[1]], { radius: 6, color:'#fff', weight:2, fillColor: r.color, fillOpacity: 0.95 }).addTo(nSeg).bindPopup(pop);
         });
-        if (seg && seg.pts && seg.pts.length > 1) L.polyline(seg.pts, { color: r.color, weight: 5, opacity: 0.55 }).addTo(segLayer).bindPopup(pop);
+        if (seg && seg.pts && seg.pts.length > 1) L.polyline(seg.pts, { color: r.color, weight: 5, opacity: 0.55 }).addTo(nSeg).bindPopup(pop);
       });
       (DATA.spaces || []).forEach(function(p){
         var d = d_(p.lat, p.lng);
         if (d != null && d > radius + 30) return;
-        L.circleMarker([p.lat, p.lng], { radius: 5, color:'#15803D', weight:2, fillColor:'#22C55E', fillOpacity: 1 }).addTo(spaceLayer)
+        L.circleMarker([p.lat, p.lng], { radius: 5, color:'#15803D', weight:2, fillColor:'#22C55E', fillOpacity: 1 }).addTo(nSpace)
           .bindPopup(function(){ return '<b>空格</b>（' + escHtml_(p.road || '路邊') + '）<br>' + (d != null ? '距離約 ' + distText(d) + '<br>' : '') + '地磁／智慧車格感測為空位<br>' + navBtn_(p.lat, p.lng, p.road || '路邊空格', 'popnav'); });
       });
     }
@@ -319,12 +340,14 @@
         L.marker([r.lat, r.lng], {
           icon: L.divIcon({ className:'', html:'<div class="pinwrap"><span class="ppin" style="background:' + r.color + '">P</span><span class="plabel">' + label + '</span></div>', iconSize:[64,46], iconAnchor:[32,14] }),
           zIndexOffset: 500
-        }).addTo(lotLayer).bindPopup(function(){
+        }).addTo(nLot).bindPopup(function(){
           return '<b>' + escHtml_(r.name) + '</b>' + (r.type ? '（' + escHtml_(r.type) + '）' : '') + '<br>' + (r.dist != null ? '距離約 ' + distText(r.dist) + '<br>' : '') + availText_(r) +
             (r.hours ? '<br>營業：' + escHtml_(r.hours) : '') + (r.fee ? '<br><span style="color:#555;font-size:13px">' + escHtml_(r.fee) + '</span>' : '') + '<br>' + navBtn_(r.lat, r.lng, r.name, 'popnav');
         });
       });
     }
+    [segLayer, lotLayer, spaceLayer].forEach(function(l){ if (l) map.removeLayer(l); });
+    segLayer = nSeg.addTo(map); lotLayer = nLot.addTo(map); spaceLayer = nSpace.addTo(map);
     var f = document.getElementById('foot');
     if (f) f.textContent = '資料：高雄市交通局停車資訊網' + (DATA.fetchedAt ? '（' + agoText(DATA.fetchedAt) + '更新）' : '') + '・以現場為準';
   }
@@ -378,12 +401,19 @@
   function doSearch(){
     var q = document.getElementById('q').value.trim();
     if (!q) return;
+    var my = ++searchSeq;
     setNote('正在搜尋地址…');
     var url = API_BASE + (API_BASE.indexOf('?') >= 0 ? '&' : '?') + 'page=garbage&api=geocode&q=' + encodeURIComponent(q);
     fetch(url).then(function(r){ return r.json(); }).then(function(g){
-      if (g && g.lat) { setNote(''); setLocNote(''); setYou(g.lat, g.lng, true); if (accCircle) { map.removeLayer(accCircle); accCircle = null; } }
-      else setNote('找不到這個地址（只查高雄市）。請再輸入路名和門牌。');
-    }).catch(function(){ setNote('地址查詢暫時失敗，請稍後再試。'); });
+      if (my !== searchSeq) return;         // 較舊的搜尋晚到：忽略
+      if (g && g.lat && g.lng) {
+        setNote(''); setLocNote('');
+        manualCenter = true;                 // 搜尋到的地點優先，不被背景 GPS 更新拉回去
+        setYou(Number(g.lat), Number(g.lng), true);
+        if (accCircle) { map.removeLayer(accCircle); accCircle = null; }
+      }
+      else setNote('找不到這個地址（只查高雄市）。請再輸入路名和門牌。');   // 失敗時保留目前的位置和標記
+    }).catch(function(){ if (my === searchSeq) setNote('地址查詢暫時失敗，請稍後再試。'); });
   }
 
   // ---------- 定位（與「查附近垃圾點」相同的邏輯） ----------
@@ -421,6 +451,16 @@
   // kind: 'coarse'（快速粗略）或 'high'（GPS 精確）。粗略定位不會蓋掉比較新、比較準的定位。
   function acceptFix_(fix, kind){
     if (!gpsFix) return true;
+    // 防止「瞬間移動」：Android 的追蹤偶爾會丟出誤差很大的網路／基地台定位（常差好幾公里），
+    // 精度明顯比現在的差、又跳很遠就忽略，不然人像、圓圈和標記會一起跑到畫面外。
+    try {
+      var jump = distM(gpsFix.lat, gpsFix.lng, fix.lat, fix.lng);
+      var worse = !isFinite(gpsFix.acc) || !isFinite(fix.acc) ? false : fix.acc > gpsFix.acc * 1.5;
+      if (isFinite(fix.acc) && fix.acc > 3000) return false;
+      if (worse && jump > Math.max(300, gpsFix.acc + fix.acc) && Date.now() - gpsFix.at < 10 * 60000) return false;
+      var dt = Math.max(1, (fix.at - gpsFix.at) / 1000);
+      if (jump > 2000 && jump / dt > 80 && fix.acc > 100) return false;
+    } catch (e) { /* ignore */ }
     if (kind === 'coarse') {
       if (gpsFix.kind === 'high') return false;
       if (fix.ts < gpsFix.ts) return false;
@@ -438,6 +478,8 @@
     gpsFix = fix; gpsLocated = true; denied = false;
     clearTimeout(fallbackTimer); fallbackTimer = null;
     clearTimeout(jsTimeoutTimer); jsTimeoutTimer = null;
+    if (manualCenter && !recenter && !pendingRecenter) return true;   // 已搜尋地址：只記下 GPS，不移動畫面
+    manualCenter = false;
     setYou(fix.lat, fix.lng, !!(recenter || first || pendingRecenter));
     pendingRecenter = false;
     drawAccuracy(fix.lat, fix.lng, fix.acc);
@@ -537,6 +579,7 @@
     setLocNote('正在定位…', false);
     if (!navigator.geolocation) { showFallback_('這個瀏覽器不支援定位，請改輸入地址。'); return; }
     pendingRecenter = true;
+    manualCenter = false;
     highTried = false;
     if (gpsFix) { setYou(gpsFix.lat, gpsFix.lng, true); pendingRecenter = false; }
     requestCoarse_(true);
@@ -638,19 +681,24 @@
   var liffReady = (window.liff && LIFF_ID) ? liff.init({ liffId: LIFF_ID }).catch(function(){}) : Promise.resolve();
 
   // 地圖按鈕紀錄（2026-12-15）：在 LINE 一對一聊天中開啟時，送出「找周圍停車格」讓里長知道誰點了按鈕。
-  // 每次開啟只送一次；任何失敗都不影響地圖。
+  // 完全獨立於地圖：地圖啟動 5 秒後才在背景執行，全部包在 try/catch 與 Promise.catch 裡，
+  // 失敗、被拒絕（沒有 chat_message.write 權限）、或 SDK 不存在都不會影響地圖。
   var tapLogSent_ = false;
   function sendTapLog_() {
     if (tapLogSent_) return;
     try {
-      if (!window.liff || !liff.isInClient || !liff.isInClient()) return;
-      var c = liff.getContext ? liff.getContext() : null;
+      if (!window.liff || typeof liff.isInClient !== 'function' || !liff.isInClient()) return;
+      var c = typeof liff.getContext === 'function' ? liff.getContext() : null;
       if (!c || c.type !== 'utou') return;
+      if (typeof liff.sendMessages !== 'function') return;
       tapLogSent_ = true;
-      Promise.resolve(liff.sendMessages([{ type: 'text', text: '找周圍停車格' }])).catch(function(){});
+      var pr = liff.sendMessages([{ type: 'text', text: '找周圍停車格' }]);
+      if (pr && typeof pr.then === 'function') pr.then(function(){}, function(){});
     } catch (e) { /* 忽略 */ }
   }
-  liffReady.then(sendTapLog_);
+  try {
+    liffReady.then(function(){ setTimeout(function(){ try { sendTapLog_(); } catch (e) {} }, 5000); }).catch(function(){});
+  } catch (e) { /* 忽略 */ }
   // LIFF 初始化最多等 3 秒，避免卡住地圖
   Promise.race([liffReady, new Promise(function(r){ setTimeout(r, 3000); })]).then(startApp);
 </script>
