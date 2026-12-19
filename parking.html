@@ -81,9 +81,9 @@
   </header>
   <div class="note" id="note"></div>
   <div class="radii" role="group" aria-label="查詢範圍">
-    <button type="button" data-r="300" class="on">300 公尺</button>
-    <button type="button" data-r="500">500 公尺</button>
-    <button type="button" data-r="1000">1 公里</button>
+    <button type="button" data-r="50">50 公尺</button>
+    <button type="button" data-r="100" class="on">100 公尺</button>
+    <button type="button" data-r="300">300 公尺</button>
   </div>
   <div class="stage">
     <div id="map"></div>
@@ -112,8 +112,8 @@
   // 本機測試才可改資料網址（正式網址一律用上面的 Apps Script）
   if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && param('api', '')) API_BASE = param('api', '');
   var DATA = { segments: [], lots: [], spaces: [], spaceGroups: [], note: '', office: { lat: 22.671556, lng: 120.326083 } };
-  var initR = parseInt(param('r', '300'), 10) || 300;
-  var radius = (initR === 500 || initR === 1000) ? initR : 300;
+  var initR = parseInt(param('r', '100'), 10) || 100;
+  var radius = (initR === 50 || initR === 100 || initR === 300) ? initR : 100;
   var filter = 'all', listTab = 'all';
   var map, youMarker, circle, segLayer, lotLayer, spaceLayer, you = null;
   var accCircle = null, gpsFix = null, gpsLocated = false, pendingRecenter = false, watchId = null;
@@ -190,11 +190,12 @@
   }
 
   // ---------- 停車資料 ----------
-  // 位置移動超過 120 公尺、改範圍、或按更新才重新抓；否則只重畫（距離用目前位置重算）。
+  // 位置移動超過門檻（不超過 120 公尺，且不大於目前查詢範圍）、改範圍、或按更新才重新抓；否則只重畫（距離用目前位置重算）。
   function renderStops(){ loadNear_(false); }
   function loadNear_(force){
     if (!you || !map) return;
-    var moved = !lastLoad || distM(lastLoad.lat, lastLoad.lng, you.lat, you.lng) > 120 || lastLoad.r !== radius;
+    var moveLimit = Math.min(120, radius);
+    var moved = !lastLoad || distM(lastLoad.lat, lastLoad.lng, you.lat, you.lng) > moveLimit || lastLoad.r !== radius;
     if (!force && !moved) { renderAll_(); return; }
     var seq = ++loadSeq;
     loading = true;
@@ -428,7 +429,7 @@
   }
   var GREY_PERSON_SVG = '<svg class="greyperson" viewBox="0 0 32 44" aria-hidden="true"><circle cx="16" cy="8" r="6" fill="#9CA3AF" stroke="#fff" stroke-width="2"/><path d="M8 42 V24 c0-5 4-8 8-8s8 3 8 8 v18" fill="none" stroke="#9CA3AF" stroke-width="5" stroke-linecap="round"/><circle cx="16" cy="22" r="3" fill="#fff"/></svg>';
 
-  // 沒有定位時：灰色人像在服務處，標示「未取得定位，先顯示服務處」，外圈 300 公尺
+  // 沒有定位時：灰色人像在服務處，標示「未取得定位，先顯示服務處」，外圈為目前查詢範圍
   function showFallback_(reason){
     if (gpsFix) return;
     var office = (DATA && DATA.office) || { lat: 22.671556, lng: 120.326083 };
