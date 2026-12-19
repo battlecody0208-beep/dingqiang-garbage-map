@@ -82,8 +82,8 @@
   <div class="note" id="note"></div>
   <div class="radii" role="group" aria-label="查詢範圍">
     <button type="button" data-r="100" class="on">100 公尺</button>
-    <button type="button" data-r="200">200 公尺</button>
     <button type="button" data-r="300">300 公尺</button>
+    <button type="button" data-r="500">500 公尺</button>
   </div>
   <div class="stage">
     <div id="map"></div>
@@ -113,7 +113,7 @@
   if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname) && param('api', '')) API_BASE = param('api', '');
   var DATA = { segments: [], lots: [], spaces: [], spaceGroups: [], note: '', office: { lat: 22.671556, lng: 120.326083 } };
   var initR = parseInt(param('r', '100'), 10) || 100;
-  var radius = (initR === 100 || initR === 200 || initR === 300) ? initR : 100;
+  var radius = (initR === 100 || initR === 300 || initR === 500) ? initR : 100;
   var filter = 'all', listTab = 'all';
   var map, youMarker, circle, segLayer, lotLayer, spaceLayer, you = null;
   var accCircle = null, gpsFix = null, gpsLocated = false, pendingRecenter = false, watchId = null;
