@@ -53,6 +53,7 @@
       width: 100%; border-radius: 14px; overflow: hidden;
       background: #1B242B; min-height: 280px;
     }
+    #reader.is-hidden { display: none; min-height: 0; }
     .btn {
       display: block; width: 100%; border: none; border-radius: 14px;
       padding: 16px 14px; font-size: 21px; font-weight: 700;
@@ -163,11 +164,76 @@
       submitting: false
     };
 
-    function getQueryParam(name) {
-      const qp = new URLSearchParams(location.search);
+    function readQueryParamFromSearch(search, name) {
+      const raw = String(search || '');
+      const qs = raw.charAt(0) === '?' ? raw.slice(1) : raw;
+      const qp = new URLSearchParams(qs);
       const direct = qp.get(name);
       if (direct) return direct;
-      return new URLSearchParams(String(qp.get('liff.state') || '').replace(/^[^?]*\?/, '')).get(name);
+      const liffState = qp.get('liff.state') || '';
+      if (!liffState) return '';
+      try {
+        if (/^https?:\/\//i.test(liffState)) {
+          const nestedUrl = new URL(liffState);
+          const fromNestedUrl = readQueryParamFromSearch(nestedUrl.search, name);
+          if (fromNestedUrl) return fromNestedUrl;
+        }
+      } catch (e) {}
+      const nestedQs = liffState.indexOf('?') >= 0
+        ? liffState.slice(liffState.indexOf('?') + 1)
+        : liffState.replace(/^\?/, '');
+      return new URLSearchParams(nestedQs).get(name) || '';
+    }
+
+    function getQueryParam(name) {
+      return readQueryParamFromSearch(location.search, name);
+    }
+
+    function extractQrCode(raw) {
+      const text = String(raw || '').trim();
+      if (!text) return '';
+      const looksLikeUrl = /^https?:\/\//i.test(text) || text.indexOf('?') >= 0 ||
+        /(?:^|[?&])qr=/i.test(text) || /(?:^|[?&])liff\.state=/i.test(text);
+      if (!looksLikeUrl) return text;
+
+      let search = '';
+      try {
+        const parsed = new URL(text);
+        search = parsed.search || '';
+        if (!search && parsed.hash && parsed.hash.indexOf('?') >= 0) {
+          search = parsed.hash.slice(parsed.hash.indexOf('?'));
+        }
+      } catch (e) {
+        const qIndex = text.indexOf('?');
+        search = qIndex >= 0 ? text.slice(qIndex) : text;
+      }
+
+      const fromSearch = search ? String(readQueryParamFromSearch(search, 'qr') || '').trim() : '';
+      if (fromSearch) return fromSearch;
+
+      const match = text.match(/[?&#]qr=([^&#]+)/i);
+      if (match) {
+        try { return decodeURIComponent(match[1].replace(/\+/g, ' ')).trim(); }
+        catch (e) { return match[1].trim(); }
+      }
+      return text;
+    }
+
+    function setReaderVisible(visible) {
+      const reader = document.getElementById('reader');
+      if (!reader) return;
+      reader.classList.toggle('is-hidden', !visible);
+    }
+
+    function beginScanOrUrlCheckin() {
+      const urlQr = String(getQueryParam('qr') || '').trim();
+      if (urlQr) {
+        setReaderVisible(false);
+        document.getElementById('qrResult').textContent = '已從巡邏點 QR 連結讀取，正在簽到…';
+        onQrDetected(urlQr);
+        return;
+      }
+      startScanner();
     }
 
     function setStep(n) {
@@ -210,6 +276,7 @@
     }
 
     async function startScanner() {
+      setReaderVisible(true);
       document.getElementById('btnRestartScan').style.display = 'none';
       document.getElementById('qrResult').textContent = '請將手機相機對準巡邏點 QR Code';
       setStep(1);
@@ -241,7 +308,7 @@
 
     async function onQrDetected(code) {
       if (state.submitting) return;
-      const qrCode = String(code || '').trim();
+      const qrCode = extractQrCode(code);
       if (!qrCode) return;
       state.submitting = true;
       state.qrCode = qrCode;
@@ -315,13 +382,14 @@
 
     async function init() {
       state.pt = getQueryParam('pt') || '';
+      CONFIG.DEMO = getQueryParam('demo') === '1';
       if (CONFIG.DEMO) {
         document.getElementById('demoBanner').style.display = 'block';
         document.getElementById('demoButtons').style.display = 'block';
         document.getElementById('memberBanner').textContent = '隊員：林子誠（P000）｜測試預覽模式';
         document.getElementById('reader').innerHTML =
           '<div style="color:#fff; padding:80px 16px; text-align:center; font-size:18px;">📷 相機預覽區（請點下方模擬按鈕測試）</div>';
-        startScanner();
+        beginScanOrUrlCheckin();
         return;
       }
 
@@ -418,13 +486,13 @@
           document.getElementById('memberBanner').textContent =
             '隊員：' + r.access.name + '（' + r.access.memberId + '）';
           if (r.progress) renderProgress(r.progress);
-          startScanner();
+          beginScanOrUrlCheckin();
         } else {
           document.getElementById('memberBanner').textContent = '尚未完成隊員綁定或審核';
           showResult(false, '您尚未完成隊員綁定或審核，請先回 LINE 點選「初次綁定」。');
         }
       } else {
-        startScanner();
+        beginScanOrUrlCheckin();
       }
     }
     init();
