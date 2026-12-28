@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>鼎強里巡守隊｜掃碼簽到</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #F5F2EB;
+      --slate: #39566B;
+      --terra: #B65C37;
+      --char: #293238;
+      --grey: #E5E8E8;
+      --ok: #2E7D5B;
+      --err: #B83227;
+      --white: #FFFFFF;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 0;
+      font-family: "Noto Sans TC", -apple-system, BlinkMacSystemFont, "PingFang TC", sans-serif;
+      background: var(--bg); color: var(--char);
+      font-size: 19px; line-height: 1.5;
+    }
+    header {
+      background: var(--slate); color: var(--white);
+      padding: 18px 16px; text-align: center;
+      border-bottom: 5px solid var(--terra);
+    }
+    header h1 { margin: 0; font-size: 25px; letter-spacing: 1px; }
+    header .sub { font-size: 16px; opacity: 0.92; margin-top: 4px; }
+    .wrap { max-width: 540px; margin: 0 auto; padding: 14px; }
+    .steps {
+      display: flex; gap: 8px; margin-bottom: 14px;
+    }
+    .step {
+      flex: 1; background: var(--grey); color: #52606A;
+      border-radius: 14px; padding: 10px 6px; text-align: center;
+      font-weight: 700; font-size: 15px; border: 2px solid transparent;
+    }
+    .step.active { background: var(--slate); color: var(--white); border-color: var(--terra); }
+    .step.done { background: var(--ok); color: var(--white); }
+    .card {
+      background: var(--white); border-radius: 18px;
+      padding: 16px; margin-bottom: 14px;
+      box-shadow: 0 2px 10px rgba(41,50,56,0.08);
+      border: 2px solid #E2E5E5;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 21px; color: var(--slate); }
+    #reader {
+      width: 100%; border-radius: 14px; overflow: hidden;
+      background: #1B242B; min-height: 240px;
+    }
+    .btn {
+      display: block; width: 100%; border: none; border-radius: 14px;
+      padding: 16px 14px; font-size: 21px; font-weight: 700;
+      cursor: pointer; margin-top: 10px; text-align: center;
+    }
+    .btn-primary { background: var(--terra); color: var(--white); }
+    .btn-slate { background: var(--slate); color: var(--white); }
+    .btn-outline { background: var(--bg); color: var(--slate); border: 2px solid var(--slate); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      font-size: 16px; font-weight: 700;
+    }
+    .badge-ok { background: #E3F4EC; color: var(--ok); }
+    .badge-warn { background: #FDF0EA; color: var(--terra); }
+    .badge-err { background: #FDECEB; color: var(--err); }
+    .gps-box {
+      background: var(--bg); border-radius: 12px; padding: 12px;
+      font-size: 17px; margin-top: 8px;
+    }
+    .progress-bar {
+      height: 18px; background: var(--grey); border-radius: 999px;
+      overflow: hidden; margin: 10px 0;
+    }
+    .progress-fill {
+      height: 100%; background: var(--ok); width: 0%; transition: width 0.3s ease;
+    }
+    .pt-list { list-style: none; padding: 0; margin: 8px 0 0; }
+    .pt-list li {
+      padding: 8px 10px; border-radius: 10px; margin-bottom: 6px;
+      background: var(--bg); font-size: 17px;
+    }
+    .pt-done { border-left: 6px solid var(--ok); }
+    .pt-todo { border-left: 6px solid var(--terra); }
+    .msg-box {
+      padding: 14px; border-radius: 14px; font-size: 19px; font-weight: 700;
+      margin-top: 10px; display: none;
+    }
+    .msg-ok { background: #E3F4EC; color: var(--ok); border: 2px solid var(--ok); }
+    .msg-err { background: #FDECEB; color: var(--err); border: 2px solid var(--err); }
+    .demo-banner {
+      background: #FFF4E5; color: #8A4B08; border: 2px solid #F0B45A;
+      border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 16px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>鼎強里巡守隊｜掃碼簽到</h1>
+    <div class="sub" id="memberBanner">正在確認隊員身分…</div>
+  </header>
+
+  <div class="wrap">
+    <div class="demo-banner" id="demoBanner">
+      🧪 測試預覽模式（?demo=1）：可點選下方測試巡邏點模擬掃碼與 GPS 驗證流程。
+    </div>
+
+    <div class="steps">
+      <div class="step active" id="st1">① 掃描 QR</div>
+      <div class="step" id="st2">② GPS 定位</div>
+      <div class="step" id="st3">③ 完成簽到</div>
+    </div>
+
+    <!-- Step 1: QR Scanner -->
+    <div class="card">
+      <h2>① 掃描巡邏點 QR Code</h2>
+      <div id="reader"></div>
+      <div id="qrResult" style="margin-top:10px; font-weight:700; color:var(--slate);">
+        請將手機相機對準巡邏點 QR Code
+      </div>
+      <button class="btn btn-outline" id="btnRestartScan" style="display:none;" onclick="startScanner()">
+        重新掃描其他巡邏點
+      </button>
+      <div id="demoButtons" style="display:none; margin-top:10px;">
+        <button class="btn btn-outline" onclick="onQrDetected('DQP-CP01-2026A')">模擬掃描：CP-01 鼎強里服務處</button>
+        <button class="btn btn-outline" onclick="onQrDetected('DQP-CP02-2026B')">模擬掃描：CP-02 覆鼎金保安宮</button>
+      </div>
+    </div>
+
+    <!-- Step 2: GPS -->
+    <div class="card">
+      <h2>② 手機 GPS 定位狀態</h2>
+      <div class="gps-box" id="gpsBox">尚未開始定位，請允許瀏覽器存取位置權限。</div>
+      <button class="btn btn-slate" id="btnRelocate" onclick="fetchGps()">📍 重新定位</button>
+    </div>
+
+    <!-- Step 3: Submit & Result -->
+    <div class="card">
+      <h2>③ 送出簽到</h2>
+      <button class="btn btn-primary" id="btnSubmit" disabled onclick="submitCheckin()">確認完成簽到</button>
+      <div class="msg-box" id="resultBox"></div>
+    </div>
+
+    <!-- Patrol Progress -->
+    <div class="card" id="progressCard" style="display:none;">
+      <h2>今日巡邏進度</h2>
+      <div id="progressText" style="font-weight:700; font-size:20px;">已完成 0 / 0 個點位</div>
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      <ul class="pt-list" id="pointList"></ul>
+    </div>
+  </div>
+
+  <script>
+    const CONFIG = {
+      LIFF_ID: '2013049588-C2SUZAuY',
+      // 正式版 Apps Script API 網址
+      API_URL: 'https://script.google.com/macros/s/AKfycbxRpDbhaq3s6NNy5EhZTxTo6ce0VerMHTXIsUEHdIohkDCUl-83vf20WrF_VzFPTTKFfA/exec',
+      DEMO: false,
+      MAX_ACCURACY_M: 30,
+      VALID_RADIUS_M: 10
+    };
+
+    let state = {
+      userId: '',
+      displayName: '',
+      qrCode: '',
+      lat: null,
+      lng: null,
+      accuracy: null,
+      scanner: null
+    };
+
+    function setStep(n) {
+      for (let i = 1; i <= 3; i++) {
+        const el = document.getElementById('st' + i);
+        el.className = 'step' + (i < n ? ' done' : (i === n ? ' active' : ''));
+      }
+    }
+
+    function showResult(ok, text) {
+      const box = document.getElementById('resultBox');
+      box.className = 'msg-box ' + (ok ? 'msg-ok' : 'msg-err');
+      box.textContent = text;
+      box.style.display = 'block';
+    }
+
+    function updateSubmitState() {
+      const ready = Boolean(state.qrCode && state.lat !== null && state.lng !== null && state.accuracy !== null && state.accuracy <= CONFIG.MAX_ACCURACY_M);
+      document.getElementById('btnSubmit').disabled = !ready;
+    }
+
+    function renderProgress(prog) {
+      if (!prog) return;
+      document.getElementById('progressCard').style.display = 'block';
+      const pct = prog.totalCount > 0 ? Math.round((prog.completedCount / prog.totalCount) * 100) : 0;
+      document.getElementById('progressText').textContent =
+        '已完成 ' + prog.completedCount + ' / ' + prog.totalCount + ' 個巡邏點（' + pct + '%）';
+      document.getElementById('progressFill').style.width = pct + '%';
+      const ul = document.getElementById('pointList');
+      ul.innerHTML = '';
+      (prog.completedPoints || []).forEach(p => {
+        const li = document.createElement('li');
+        li.className = 'pt-done';
+        li.textContent = '✅ ' + p.name + (p.time ? '（' + p.time.slice(0, 5) + '）' : '');
+        ul.appendChild(li);
+      });
+      (prog.remainingPoints || []).forEach(p => {
+        const li = document.createElement('li');
+        li.className = 'pt-todo';
+        li.textContent = '⏳ ' + p.name + '（尚未簽到）';
+        ul.appendChild(li);
+      });
+    }
+
+    async function startScanner() {
+      document.getElementById('btnRestartScan').style.display = 'none';
+      if (CONFIG.DEMO) return;
+      try {
+        if (!state.scanner) {
+          state.scanner = new Html5Qrcode('reader');
+        }
+        await state.scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          (decodedText) => onQrDetected(decodedText),
+          () => {}
+        );
+      } catch (err) {
+        document.getElementById('qrResult').textContent = '無法啟動相機，請確認已允許 LINE 使用相機權限。';
+      }
+    }
+
+    async function onQrDetected(code) {
+      state.qrCode = String(code || '').trim();
+      const qrResult = document.getElementById('qrResult');
+      qrResult.textContent = '';
+      const qrBadge = document.createElement('span');
+      qrBadge.className = 'badge badge-ok';
+      qrBadge.textContent = '已掃描 QR Code';
+      qrResult.appendChild(qrBadge);
+      qrResult.appendChild(document.createTextNode(' ' + state.qrCode));
+      document.getElementById('btnRestartScan').style.display = 'block';
+      if (state.scanner) {
+        try { await state.scanner.stop(); } catch (e) {}
+      }
+      setStep(2);
+      fetchGps();
+    }
+
+    function fetchGps() {
+      const box = document.getElementById('gpsBox');
+      if (CONFIG.DEMO) {
+        state.lat = 22.668502;
+        state.lng = 120.324803;
+        state.accuracy = 6.5;
+        box.innerHTML = '<span class="badge badge-ok">定位良好（測試模式）</span><br>經緯度：22.668502, 120.324803<br>定位精度：±6.5 公尺';
+        updateSubmitState();
+        return;
+      }
+      if (!navigator.geolocation) {
+        box.innerHTML = '<span class="badge badge-err">裝置不支援 GPS 定位</span>';
+        return;
+      }
+      box.textContent = '正在取得高精度 GPS 定位，請稍候…';
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          state.lat = pos.coords.latitude;
+          state.lng = pos.coords.longitude;
+          state.accuracy = Math.round(pos.coords.accuracy * 10) / 10;
+          const okAcc = state.accuracy <= CONFIG.MAX_ACCURACY_M;
+          box.innerHTML =
+            (okAcc
+              ? '<span class="badge badge-ok">定位精度良好</span>'
+              : '<span class="badge badge-warn">精度不足，請移至空曠處按「重新定位」</span>') +
+            '<br>經緯度：' + state.lat.toFixed(6) + ', ' + state.lng.toFixed(6) +
+            '<br>定位精度：±' + state.accuracy + ' 公尺（須於 ' + CONFIG.MAX_ACCURACY_M + ' 公尺內）';
+          updateSubmitState();
+        },
+        (err) => {
+          state.lat = null; state.lng = null; state.accuracy = null;
+          box.innerHTML = '<span class="badge badge-err">未開啟定位權限或無法定位</span><br>請開啟手機定位服務後再按「重新定位」。';
+          updateSubmitState();
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    }
+
+    async function submitCheckin() {
+      const btn = document.getElementById('btnSubmit');
+      btn.disabled = true;
+      btn.textContent = '驗證簽到中…';
+      try {
+        if (CONFIG.DEMO) {
+          setStep(3);
+          showResult(true, '簽到成功！「鼎強里服務處（測試範例）」已完成簽到（距離 0.4 公尺，伺服器時間為準）。');
+          renderProgress({
+            completedCount: 1, totalCount: 3,
+            completedPoints: [{ id: 'CP-01', name: '鼎強里服務處（測試範例）', time: '20:15:00' }],
+            remainingPoints: [
+              { id: 'CP-02', name: '覆鼎金保安宮廣場（測試範例）' },
+              { id: 'CP-03', name: '鼎強公園入口（測試範例）' }
+            ]
+          });
+          return;
+        }
+        if (!CONFIG.API_URL) {
+          showResult(false, '尚未設定測試版後端 API 網址。');
+          return;
+        }
+        const url = CONFIG.API_URL + (CONFIG.API_URL.includes('?') ? '&' : '?') + 'op=patrol-api';
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'checkin',
+            userId: state.userId,
+            idToken: liff.getIDToken() || '',
+            accessToken: liff.getAccessToken() || '',
+            qrCode: state.qrCode,
+            lat: state.lat,
+            lng: state.lng,
+            accuracy: state.accuracy,
+            shiftLabel: '常態巡守'
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          setStep(3);
+          showResult(true, data.message || '簽到成功！');
+        } else {
+          showResult(false, data.message || '簽到驗證未通過');
+        }
+        if (data.progress) renderProgress(data.progress);
+      } catch (err) {
+        showResult(false, '連線異常，請確認網路後再試一次。');
+      } finally {
+        btn.textContent = '確認完成簽到';
+        updateSubmitState();
+      }
+    }
+
+    async function init() {
+      if (CONFIG.DEMO) {
+        document.getElementById('demoBanner').style.display = 'block';
+        document.getElementById('demoButtons').style.display = 'block';
+        document.getElementById('memberBanner').textContent = '隊員：林子誠（P000）｜測試預覽模式';
+        document.getElementById('reader').innerHTML =
+          '<div style="color:#fff; padding:80px 16px; text-align:center; font-size:18px;">📷 相機預覽區（請點下方模擬按鈕測試）</div>';
+        return;
+      }
+      try {
+        await liff.init({ liffId: CONFIG.LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+        const prof = await liff.getProfile();
+        state.userId = prof.userId;
+        state.displayName = prof.displayName;
+        document.getElementById('memberBanner').textContent = 'LINE 帳號：' + prof.displayName;
+        if (CONFIG.API_URL) {
+          const stUrl = CONFIG.API_URL + '?op=patrol-api';
+          const r = await fetch(stUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'status',
+              userId: state.userId,
+              idToken: liff.getIDToken() || '',
+              accessToken: liff.getAccessToken() || ''
+            })
+          }).then(x => x.json());
+          if (r && r.code === 'AUTH_REQUIRED') {
+            showResult(false, r.message);
+            return;
+          }
+          if (r && r.settings) {
+            CONFIG.VALID_RADIUS_M = r.settings.validRadiusM || 10;
+            CONFIG.MAX_ACCURACY_M = r.settings.maxAccuracyM || 30;
+          }
+          if (r && r.access && r.access.ok) {
+            document.getElementById('memberBanner').textContent =
+              '隊員：' + r.access.name + '（' + r.access.memberId + '）｜有效距離 ' + CONFIG.VALID_RADIUS_M + ' 公尺';
+            if (r.progress) renderProgress(r.progress);
+            startScanner();
+          } else {
+            showResult(false, '您尚未完成隊員綁定或審核，請先回 LINE 點選「初次綁定」。');
+          }
+        } else {
+          startScanner();
+        }
+      } catch (err) {
+        document.getElementById('memberBanner').textContent = 'LIFF 初始化失敗，請由 LINE 內開啟。';
+      }
+    }
+    init();
+  </script>
+</body>
+</html>
